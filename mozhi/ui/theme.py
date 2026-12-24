@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QPalette
 
 
 _CHECK_SVG = (Path(__file__).resolve().parent / "check.svg").as_posix()
+APP_ICON_PATH = (Path(__file__).resolve().parent / "mozhi.ico").as_posix()
 
 
 @dataclass(frozen=True)

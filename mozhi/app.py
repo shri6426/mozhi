@@ -12,6 +12,7 @@ import sys
 import threading
 
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from . import __version__
@@ -37,7 +38,13 @@ from .speech.models import is_downloaded
 from .editing import TextEditor, RuleConfig, OllamaEditor, OllamaConfig, normalize_style
 from .insert import Inserter as WinInserter
 from .storage import connect, DictationRepository, DictionaryRepository, SettingsRepository
-from .ui.theme import apply_palette, resolve_theme, DEFAULT_THEME_ID, DEFAULT_ACCENT_ID
+from .ui.theme import (
+    APP_ICON_PATH,
+    apply_palette,
+    resolve_theme,
+    DEFAULT_THEME_ID,
+    DEFAULT_ACCENT_ID,
+)
 from .ui.flow_bar import FlowBar
 from .ui.tray import TrayIcon
 from .ui.hub.main_window import HubWindow
@@ -99,6 +106,10 @@ class MozhiApp:
 
         self._show_event = create_show_event()
         self.app = QApplication(sys.argv)
+        try:
+            self.app.setWindowIcon(QIcon(APP_ICON_PATH))
+        except Exception:
+            pass
 
         self.bus = EventBus()
         self.diag = DiagLog(self.bus)

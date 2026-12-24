@@ -48,8 +48,10 @@ def _check_qt_ui() -> tuple[bool, str]:
             return False, "stylesheet missing widget rules"
         if not Path(theme._CHECK_SVG).is_file():
             return False, f"missing bundled SVG asset: {theme._CHECK_SVG}"
+        if not Path(theme.APP_ICON_PATH).is_file():
+            return False, f"missing bundled app icon: {theme.APP_ICON_PATH}"
         app.processEvents()
-        return label.text() == "MOZHI", "Qt widgets + stylesheet + check.svg"
+        return label.text() == "MOZHI", "Qt widgets + stylesheet + check.svg + app icon"
     finally:
         label.deleteLater()
 

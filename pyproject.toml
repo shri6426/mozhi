@@ -69,4 +69,4 @@ where = ["."]
 include = ["mozhi*"]
 
 [tool.setuptools.package-data]
-"mozhi.ui" = ["*.svg"]
+"mozhi.ui" = ["*.svg", "*.ico"]

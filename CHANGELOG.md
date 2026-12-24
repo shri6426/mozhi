@@ -30,6 +30,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   where supported.
 - `[project.optional-dependencies]` build extra and README instructions for
   building an unsigned local Windows installer.
+- Branded MOZHI app icon (`mozhi/ui/mozhi.ico`, generated from the Hub
+  `BrandMark` design) wired into the Hub window, PyInstaller executable, and
+  Inno Setup installer.
 
 ### Changed
 

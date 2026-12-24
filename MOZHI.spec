@@ -1,7 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
 
-datas = [('mozhi/ui/check.svg', 'mozhi/ui'), ('LICENSE', '.'), ('THIRD_PARTY_NOTICES.md', '.')]
+datas = [
+    ('mozhi/ui/check.svg', 'mozhi/ui'),
+    ('mozhi/ui/mozhi.ico', 'mozhi/ui'),
+    ('LICENSE', '.'),
+    ('THIRD_PARTY_NOTICES.md', '.'),
+]
 datas += collect_data_files('faster_whisper')
 
 
@@ -26,6 +31,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='MOZHI',
+    icon='mozhi/ui/mozhi.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
