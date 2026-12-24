@@ -11,13 +11,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Open-source project files: contributing guide, code of conduct, security
   policy, issue and pull-request templates, CI workflow, and Dependabot config.
-- Package metadata for MIT licensing, supported Python versions, and bundled UI
-  SVG assets.
+- Package metadata for MIT licensing, supported Python versions, bundled UI SVG
+  assets, and project URLs.
+- Top-level crash handler in `main()`: startup failures now show a visible
+  error dialog (with traceback) instead of crashing silently.
+- Clear "Install from GitHub" instructions in `README.md` (editable checkout
+  and `pip install git+https://...`).
 
 ### Changed
 
 - Replaced local-machine setup paths and personal example names in the UI and
   documentation with portable, generic examples.
+- Added `[project.urls]` to `pyproject.toml` (update `<your-username>` after
+  creating the repository).
 
 ## [0.1.0] - 2026-12-24
 

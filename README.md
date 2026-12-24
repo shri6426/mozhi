@@ -42,9 +42,11 @@ MOZHI is free and open source under the [MIT License](LICENSE).
 
 ## Install and run
 
-From the repository root (PowerShell):
+### From a GitHub checkout (recommended for development)
 
 ```powershell
+git clone https://github.com/<your-username>/mozhi.git
+cd mozhi
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -52,13 +54,25 @@ python -m pip install -e .
 python -m mozhi
 ```
 
+### Install directly from GitHub (no checkout)
+
+```powershell
+python -m pip install git+https://github.com/<your-username>/mozhi.git
+python -m mozhi
+```
+
 The first launch walks through microphone setup and downloads the Whisper
 `base.en` model (~140 MB) into `%LOCALAPPDATA%\MOZHI\models`. You can also
 download or switch models later from the **Models** tab.
 
-> System requirements note: `python -m pip install -e .` needs network access
-> the first time to fetch dependencies and build tooling. After that, dictation
-> runs fully offline.
+> **Source-only for now.** MOZHI ships as Python source; there is no signed
+> `.exe` installer or prebuilt release yet. `pip install -e .` (editable) is
+> best for development/contributing; `pip install git+...` installs a regular
+> copy. Both need network access the first time to fetch dependencies and build
+> tooling. After that, dictation runs fully offline.
+>
+> Replace `<your-username>` with the actual repository owner. If you are the
+> maintainer, point these at your published repo before sharing.
 
 ## How to dictate
 

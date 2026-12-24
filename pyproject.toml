@@ -11,6 +11,12 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "MOZHI contributors"}]
+# Update these URLs after creating the GitHub repository.
+[project.urls]
+homepage = "https://github.com/<your-username>/mozhi"
+repository = "https://github.com/<your-username>/mozhi"
+issues = "https://github.com/<your-username>/mozhi/issues"
+
 keywords = [
     "dictation",
     "speech-to-text",

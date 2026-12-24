@@ -456,8 +456,26 @@ class MozhiApp:
 
 
 def main() -> int:
-    app = MozhiApp()
-    return app.run()
+    try:
+        app = MozhiApp()
+        return app.run()
+    except Exception as exc:  # noqa: BLE001 — show a visible error instead of a silent crash
+        import traceback
+
+        tb = traceback.format_exc()
+        message = f"MOZHI failed to start:\n\n{type(exc).__name__}: {exc}"
+        try:
+            from PySide6.QtWidgets import QApplication, QMessageBox
+
+            # A QApplication may already exist if the failure happened late in
+            # construction; if not, create a minimal one just for the dialog.
+            qapp = QApplication.instance() or QApplication([])
+            QMessageBox.critical(None, "MOZHI — startup error", message + "\n\n" + tb)
+            qapp.quit()
+        except Exception:  # pragma: no cover - last-resort fallback
+            print(message, file=sys.stderr)
+            print(tb, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
