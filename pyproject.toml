@@ -55,7 +55,7 @@ issues = "https://github.com/shri6426/mozhi/issues"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    "pytest>=9.2.0",
 ]
 build = [
     "pyinstaller>=6.16",
