@@ -70,9 +70,6 @@ download or switch models later from the **Models** tab.
 > best for development/contributing; `pip install git+...` installs a regular
 > copy. Both need network access the first time to fetch dependencies and build
 > tooling. After that, dictation runs fully offline.
->
-> Replace `<your-username>` with the actual repository owner. If you are the
-> maintainer, point these at your published repo before sharing.
 
 ## How to dictate
 

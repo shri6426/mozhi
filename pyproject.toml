@@ -11,12 +11,6 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "MOZHI contributors"}]
-# Update these URLs after creating the GitHub repository.
-[project.urls]
-homepage = "https://github.com/shri6426/mozhi"
-repository = "https://github.com/shri6426/mozhi"
-issues = "https://github.com/shri6426/mozhi/issues"
-
 keywords = [
     "dictation",
     "speech-to-text",
@@ -53,6 +47,11 @@ dependencies = [
     "huggingface-hub>=0.16",
     "tqdm>=4.60",
 ]
+
+[project.urls]
+homepage = "https://github.com/shri6426/mozhi"
+repository = "https://github.com/shri6426/mozhi"
+issues = "https://github.com/shri6426/mozhi/issues"
 
 [project.optional-dependencies]
 dev = [

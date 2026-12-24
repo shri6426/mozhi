@@ -22,8 +22,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Replaced local-machine setup paths and personal example names in the UI and
   documentation with portable, generic examples.
-- Added `[project.urls]` to `pyproject.toml` (update `<your-username>` after
-  creating the repository).
+- Added `[project.urls]` to `pyproject.toml`.
+
+### Fixed
+
+- Moved `[project.urls]` to the end of the `[project]` metadata so
+  `keywords`, `classifiers`, and `dependencies` remain valid project fields.
+  This fixes the CI install step failing on a fresh `pip install -e .`.
 
 ## [0.1.0] - 2026-12-24
 
