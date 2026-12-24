@@ -35,7 +35,7 @@ from .audio.capture import AudioCapture as SoundDeviceCapture
 from .audio.chime import play_start_chime, play_stop_chime
 from .speech.transcriber import FasterWhisperTranscriber
 from .speech.models import is_downloaded
-from .editing import TextEditor, RuleConfig, OllamaEditor, OllamaConfig, normalize_style
+from .editing import TextEditor, RuleConfig, normalize_style
 from .insert import Inserter as WinInserter
 from .storage import connect, DictationRepository, DictionaryRepository, SettingsRepository
 from .ui.theme import (
@@ -146,14 +146,7 @@ class MozhiApp:
         )
         self.model_manager = ModelManager(self.bus, transcriber=self.transcriber)
 
-        # Editor + writing style + custom replacements
-        llm_cfg = OllamaConfig(
-            host=settings.get("llm_host", "http://127.0.0.1:11434"),
-            model=settings.get("llm_model", "llama3.2:1b"),
-            timeout_s=self._parse_float(settings.get("llm_timeout_s", "8.0"), 8.0),
-            enabled=settings.get("llm_enabled", "false") == "true",
-        )
-        self.llm = OllamaEditor(llm_cfg)
+        # Editor + writing style + custom replacements (deterministic, no LLM)
         rule_cfg = RuleConfig(
             spoken_punctuation=settings.get("spoken_punctuation", "true") == "true",
             disfluency=settings.get("disfluency", "true") == "true",
@@ -161,8 +154,6 @@ class MozhiApp:
         active_style = normalize_style(settings.get("style", "natural"))
         self.editor = TextEditor(
             cfg=rule_cfg,
-            llm=self.llm,
-            enable_llm=llm_cfg.enabled,
             rules_enabled=settings.get("rules_enabled", "true") == "true",
             style=active_style,
             replacements=self._load_replacements(),
@@ -185,7 +176,6 @@ class MozhiApp:
                 model=model_id,
                 language=settings.get("language") or None,
                 initial_prompt=self._build_initial_prompt(settings),
-                enable_llm_polish=llm_cfg.enabled,
                 style=active_style,
                 auto_copy_on_no_target=settings.get("auto_copy_no_target", "true") == "true",
             ),
@@ -203,7 +193,7 @@ class MozhiApp:
             f"beam={beam_size} style={active_style} shortcut={preset.id} "
             f"theme={active_theme.palette.id}/{active_theme.accent.id} "
             f"mic={mic_index if mic_index is not None else 'default'} "
-            f"admin={is_admin()} retention={settings.get('retention')} llm={llm_cfg.enabled}"
+            f"admin={is_admin()} retention={settings.get('retention')}"
         )
 
         # UI
@@ -311,13 +301,6 @@ class MozhiApp:
             return fallback
 
     @staticmethod
-    def _parse_float(val, fallback: float) -> float:
-        try:
-            return float(val)
-        except (TypeError, ValueError):
-            return fallback
-
-    @staticmethod
     def _parse_mic_index(val) -> int | None:
         if val in (None, ""):
             return None
@@ -354,10 +337,6 @@ class MozhiApp:
             "flow_bar_size": "small",
             "flow_bar_opacity": "0.75",
             "flow_bar_show_style": "false",
-            "llm_enabled": "false",
-            "llm_host": "http://127.0.0.1:11434",
-            "llm_model": "llama3.2:1b",
-            "llm_timeout_s": "8.0",
             "rules_enabled": "true",
             "spoken_punctuation": "true",
             "disfluency": "true",
@@ -390,19 +369,6 @@ class MozhiApp:
             self.editor.cfg.spoken_punctuation = (value == "true")
         elif key == "disfluency":
             self.editor.cfg.disfluency = (value == "true")
-        elif key == "llm_enabled":
-            enabled = (value == "true")
-            self.editor.enable_llm = enabled
-            self.llm.cfg.enabled = enabled
-            self.orchestrator.config.enable_llm_polish = enabled
-        elif key == "llm_host":
-            self.llm.cfg.host = value.strip() or "http://127.0.0.1:11434"
-            self.llm._breaker.reset()
-        elif key == "llm_model":
-            if value.strip():
-                self.llm.cfg.model = value.strip()
-        elif key == "llm_timeout_s":
-            self.llm.cfg.timeout_s = max(1.0, self._parse_float(value, 8.0))
         elif key == "clipboard_restore":
             self.inserter.restore_clipboard = (value == "true")
         elif key == "typing_fallback":

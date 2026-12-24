@@ -6,7 +6,7 @@ States (from 05 blueprint §3.1):
     Recording -> Cancelled (Esc)
     Finalizing -> Error / LimitStop
     Transcribing -> Error
-    Editing -> Inserting (LLM failure falls back to rules/raw)
+    Editing -> Inserting (deterministic rules/styles; falls back to raw on error)
     NoSpeech -> Idle
 """
 
@@ -40,7 +40,7 @@ class Session:
     inserted_at: Optional[float] = None
     audio_duration_s: float = 0.0
     error: Optional[str] = None
-    method: str = "raw"  # raw | rules | llm | rules_fallback
+    method: str = "raw"  # raw | rules | rules_fallback
     warnings: list[str] = field(default_factory=list)
 
     def transition(self, new: SessionState) -> None:

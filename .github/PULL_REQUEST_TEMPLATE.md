@@ -18,7 +18,7 @@ Manual testing notes:
 
 - [ ] I read and followed `CONTRIBUTING.md` and `CODE_OF_CONDUCT.md`.
 - [ ] My contribution is clean-room and contains no copied proprietary code, assets, branding, or prompts.
-- [ ] No telemetry, analytics, accounts, or cloud calls were added; any LLM integration remains opt-in and loopback-only.
+- [ ] No telemetry, analytics, accounts, cloud calls, or LLM/local text-generation integrations were added; editing stays deterministic and offline.
 - [ ] No transcripts, clipboard contents, window titles, secrets, logs, databases, models, audio files, or personal data are included.
 - [ ] User-facing docs and `CHANGELOG.md` are updated when needed.
 - [ ] I agree my contribution is licensed under the project's MIT License.

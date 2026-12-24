@@ -8,8 +8,8 @@ Transforms casual spoken dictation into polished text matching the chosen style:
   - email:   Email-ready (formal tone + clean greeting/sign-off paragraph breaks)
   - casual:  Casual & minimal (hesitations removed, natural phrasing preserved)
 
-Zero network, zero dependencies. Pairs with optional local Ollama polish for
-even deeper paraphrasing when the user enables it.
+Zero network, zero dependencies, and fully deterministic. No LLM, Ollama, or
+other local/remote text-generation model is used for style rewriting.
 """
 
 from __future__ import annotations

@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mozhi.editing.rules import apply_rules, RuleConfig
 from mozhi.editing.formatter import TextEditor
-from mozhi.editing.llm import OllamaEditor, OllamaConfig, CircuitBreaker
 from mozhi.core.bus import EventBus, Event
 from mozhi.core.state import SessionState
 from mozhi.core.orchestrator import Orchestrator, OrchestratorConfig
@@ -97,46 +96,20 @@ def test_rules_real_whisper_sample():
 
 
 # ------------------------------------------------------------------ editor tests
-class FakeLLM:
-    def __init__(self, text=None, should_fail=False):
-        self.text = text or ""
-        self.should_fail = should_fail
-        self.calls = 0
-    def available(self):
-        return not self.should_fail
-    def edit(self, text, context=None):
-        self.calls += 1
-        if self.should_fail:
-            raise RuntimeError("down")
-        return self.text
-
-
 def test_editor_rules_only():
-    ed = TextEditor(enable_llm=False)
+    ed = TextEditor()
     final, method, warnings = ed.edit("Um, hello there.")
     assert method == "rules"
     assert "hello there" in final.lower()
+    assert warnings == []
 
 
-def test_editor_llm_fallback_to_rules():
-    ed = TextEditor(enable_llm=True, llm=FakeLLM(should_fail=True))
-    final, method, warnings = ed.edit("Um, hello there.")
-    assert method in ("rules", "rules_fallback")
-
-
-def test_editor_rules_disabled_with_llm_down():
-    # Regression: rules disabled + LLM enabled crashed with UnboundLocalError
-    ed = TextEditor(enable_llm=True, rules_enabled=False, llm=FakeLLM(should_fail=True))
+def test_editor_rules_disabled_returns_raw():
+    # Regression: rules disabled must not crash and must keep raw text.
+    ed = TextEditor(rules_enabled=False)
     final, method, warnings = ed.edit("Um, hello there.")
     assert method == "raw" and "Um" in final
-
-
-def test_editor_no_fabrication():
-    long_text = "This is a completely different story about cats and dogs and the moon and the stars and everything under the sun that has nothing to do with the original short input at all whatsoever."
-    ed = TextEditor(enable_llm=True, llm=FakeLLM(text=long_text))
-    final, method, warnings = ed.edit("hello.")
-    # Suspiciously long -> fallback
-    assert method == "rules_fallback"
+    assert warnings == []
 
 
 # ------------------------------------------------------------------ storage tests
@@ -536,16 +509,6 @@ def test_cli_meta_flags():
         assert main(["--help"]) == 0
     assert "--self-test" in buf.getvalue(), buf.getvalue()
     assert "--version" in buf.getvalue(), buf.getvalue()
-
-
-# ------------------------------------------------------------------ circuit breaker
-def test_circuit_breaker_opens():
-    cb = CircuitBreaker(max_failures=2, cooldown_s=60)
-    assert cb.allow()
-    cb.record_failure()
-    assert cb.allow()
-    cb.record_failure()
-    assert not cb.allow()
 
 
 # ------------------------------------------------------------------ hotkey regressions
@@ -1030,12 +993,15 @@ def test_hallucination_guard():
     assert is_likely_hallucination("Please send me the deck.", no_speech_prob=0.1, avg_logprob=-0.3, rms_db=-22.0) is False
 
 
-def test_ollama_loopback_validation():
-    from mozhi.editing.llm import is_loopback_url
-    assert is_loopback_url("http://127.0.0.1:11434") is True
-    assert is_loopback_url("http://localhost:11434") is True
-    assert is_loopback_url("https://example.com") is False
-    assert is_loopback_url("http://192.168.1.5:11434") is False
+def test_no_local_llm_integration():
+    import importlib.util
+
+    assert importlib.util.find_spec("mozhi.editing.llm") is None
+    assert importlib.util.find_spec("mozhi.editing.prompts") is None
+    ed = TextEditor()
+    final, method, _w = ed.edit("Um, we need to find the root cause.", style="formal")
+    assert method == "rules"
+    assert "root cause" in final
 
 
 def test_bus_error_subscriber_no_recursion():

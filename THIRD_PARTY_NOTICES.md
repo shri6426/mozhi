@@ -34,5 +34,5 @@ redistributing a bundled installer.
 - **Silero VAD** (`silero_vad_v6.onnx`) ships inside the `faster-whisper`
   dependency and is included in the frozen Windows bundle; MOZHI does not
   download it separately.
-- **Ollama** is optional and not bundled; MOZHI only talks to a loopback
-  (`127.0.0.1`) Ollama server when the user enables LLM polish.
+- MOZHI does not bundle, depend on, or call Ollama or any other LLM /
+  text-generation runtime.

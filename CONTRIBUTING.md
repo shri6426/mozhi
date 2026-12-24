@@ -12,8 +12,8 @@ bug reports, documentation fixes, tests, UI polish, and focused features.
    unless the material is clearly licensed for reuse and properly attributed.
 3. **Protect privacy.** Do not add telemetry, analytics, accounts, or cloud
    dependencies. Audio must never leave the machine, diagnostic logs must never
-   include transcript text, clipboard contents, or window titles, and any LLM
-   integration must stay loopback-only and opt-in.
+   include transcript text, clipboard contents, or window titles, and editing
+   must stay deterministic and offline with no LLM/text-generation integration.
 4. **No secrets or personal data.** Never commit API keys, tokens, personal
    paths, email addresses, names from your own dictionary, logs, databases,
    models, or audio recordings.
@@ -60,7 +60,7 @@ To check a local frozen build or Windows installer, see the build section in
 | Orchestrator state machine, events, errors | `mozhi/core/` |
 | Microphone capture and devices | `mozhi/audio/` |
 | Whisper wrapper and model catalog (Silero VAD comes bundled with faster-whisper) | `mozhi/speech/` |
-| Cleanup rules, writing styles, Ollama client | `mozhi/editing/` |
+| Cleanup rules, writing styles, deterministic formatter | `mozhi/editing/` |
 | Global hotkey hook and presets | `mozhi/hotkeys/` |
 | Clipboard/typing insertion | `mozhi/insert/` |
 | Win32 bindings, paths, diagnostics | `mozhi/platform/` |
@@ -78,8 +78,8 @@ To check a local frozen build or Windows installer, see the build section in
 - Never log transcript text, clipboard contents, window titles, or raw audio.
 - Preserve the raw transcript; cleanup and style transformations must be
   deterministic and toggleable where practical.
-- Keep the optional Ollama integration off by default and restricted to loopback
-  addresses (`127.0.0.1`, `localhost`, `::1`).
+- Do not add Ollama, LLM, or local text-generation integrations; editing must
+  remain deterministic and offline.
 - Avoid adding dependencies unless they are necessary, maintained, and
   license-compatible with MIT distribution. Update `THIRD_PARTY_NOTICES.md`
   when adding a dependency or bundled asset.

@@ -121,7 +121,7 @@ SPOKEN_PUNCT = [
 @dataclass
 class EditResult:
     final_text: str
-    method: str  # raw | rules | llm | rules_fallback
+    method: str  # raw | rules
     warnings: list[str] = field(default_factory=list)
     elapsed_ms: int = 0
 

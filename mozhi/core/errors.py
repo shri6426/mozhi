@@ -90,12 +90,6 @@ ERRORS: dict[str, MozhiError] = {
         automatic_action="Unload/reload once if OOM; no insert.",
         retryable=True,
     ),
-    "LLM_UNAVAILABLE": MozhiError(
-        code="LLM_UNAVAILABLE",
-        user_message="Local polish unavailable — inserted rules-based text.",
-        automatic_action="Fallback to rules; circuit breaker.",
-        retryable=False,
-    ),
     "FOCUS_CHANGED": MozhiError(
         code="FOCUS_CHANGED",
         user_message="Focus changed, so MOZHI copied the text instead of inserting it.",

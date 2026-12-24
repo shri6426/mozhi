@@ -78,6 +78,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   Silero VAD asset. README, SECURITY, and third-party notices now describe that
   accurately instead of claiming a separate GitHub VAD download.
 
+### Removed
+
+- Optional Ollama / local-LLM polish (`mozhi/editing/llm.py`, prompt templates,
+  the Hub "Local AI Polish" settings panel, `LLM_UNAVAILABLE`, and `llm_*`
+  settings defaults). Editing is now deterministic and offline with no LLM or
+  local text-generation model; legacy `llm_*` rows in existing databases are
+  ignored.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

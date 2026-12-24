@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget,
     QLabel, QPushButton, QFrame, QScrollArea, QTableWidget, QTableWidgetItem,
     QHeaderView, QMessageBox, QTextEdit, QCheckBox, QComboBox,
-    QProgressBar, QLineEdit, QButtonGroup, QDoubleSpinBox, QSlider,
+    QProgressBar, QLineEdit, QButtonGroup, QSlider,
     QAbstractItemView,
 )
 
@@ -411,7 +411,6 @@ class HubWindow(QMainWindow):
     model_finished = Signal(str, bool)
     mic_test_done = Signal(str, float, float)
     insert_failed = Signal(object)
-    ollama_probe_done = Signal(bool, object, str)
 
     PAGE_DICTATE = 0
     PAGE_HISTORY = 1
@@ -455,7 +454,6 @@ class HubWindow(QMainWindow):
         self._flow_bar: FlowBar | None = None
         self._tray: TrayIcon | None = None
         self._mic_thread: threading.Thread | None = None
-        self._ollama_thread: threading.Thread | None = None
         self._pending_use: str | None = None
         self._pending_insert_error: str | None = None
         self._rec_started_at: float = 0.0
@@ -502,7 +500,6 @@ class HubWindow(QMainWindow):
         self.model_finished.connect(self._on_model_download_done)
         self.mic_test_done.connect(self._on_mic_test_done)
         self.insert_failed.connect(self._on_insert_failed)
-        self.ollama_probe_done.connect(self._on_ollama_probe_done)
 
         bus.subscribe("status", lambda e: self.status_changed.emit(e.payload))
         bus.subscribe("dictation_done", lambda e: self.dictation_finished.emit(e.payload))
@@ -1316,7 +1313,7 @@ class HubWindow(QMainWindow):
         lay.setSpacing(14)
 
         t = QLabel("Settings"); t.setObjectName("DisplayTitle")
-        st = QLabel("Speech engine, cleanup rules, microphone calibration, Ollama polish, and privacy."); st.setObjectName("PageSubtitle")
+        st = QLabel("Speech engine, cleanup rules, writing styles, microphone calibration, and privacy."); st.setObjectName("PageSubtitle")
         lay.addWidget(t); lay.addWidget(st)
 
         # Speech recognition
@@ -1412,42 +1409,6 @@ class HubWindow(QMainWindow):
         ml.addWidget(self._mic_note)
         lay.addWidget(mic)
 
-        # Local AI Polish (Ollama)
-        llm, ll = self._panel("LOCAL AI POLISH (OLLAMA · OPTIONAL)")
-        self._cb_llm = QCheckBox("Enable loopback-only Ollama rewrite for deeper casual → formal phrasing")
-        self._cb_llm.setChecked(self.settings.get("llm_enabled", "false") == "true")
-        self._cb_llm.stateChanged.connect(lambda s: self._save("llm_enabled", "true" if s == 2 else "false"))
-        ll.addWidget(self._cb_llm)
-
-        ol_row = QHBoxLayout(); ol_row.setSpacing(10)
-        h_col = QVBoxLayout(); h_col.addWidget(QLabel("Host (loopback only)"))
-        self._ollama_host = QLineEdit(self.settings.get("llm_host", "http://127.0.0.1:11434"))
-        self._ollama_host.editingFinished.connect(lambda: self._save("llm_host", self._ollama_host.text().strip() or "http://127.0.0.1:11434"))
-        h_col.addWidget(self._ollama_host); ol_row.addLayout(h_col, 2)
-
-        m_col = QVBoxLayout(); m_col.addWidget(QLabel("Model"))
-        self._ollama_model = QComboBox(); self._ollama_model.setEditable(True)
-        cur_om = self.settings.get("llm_model", "llama3.2:1b")
-        self._ollama_model.addItem(cur_om); self._ollama_model.setCurrentText(cur_om)
-        self._ollama_model.currentTextChanged.connect(lambda txt: self._save("llm_model", txt.strip()))
-        m_col.addWidget(self._ollama_model); ol_row.addLayout(m_col, 2)
-
-        t_col = QVBoxLayout(); t_col.addWidget(QLabel("Timeout (s)"))
-        self._ollama_timeout = QDoubleSpinBox(); self._ollama_timeout.setRange(1.0, 60.0)
-        self._ollama_timeout.setValue(self._safe_float(self.settings.get("llm_timeout_s", "8.0"), 8.0))
-        self._ollama_timeout.valueChanged.connect(lambda v: self._save("llm_timeout_s", f"{v:.1f}"))
-        t_col.addWidget(self._ollama_timeout); ol_row.addLayout(t_col, 1)
-        ll.addLayout(ol_row)
-
-        ol_br = QHBoxLayout()
-        self._btn_test_ollama = QPushButton("Test && Load Models")
-        self._btn_test_ollama.clicked.connect(self._test_ollama)
-        self._ollama_status = QLabel("Off by default — runs deterministically if Ollama is unavailable.")
-        self._ollama_status.setObjectName("Muted")
-        ol_br.addWidget(self._btn_test_ollama); ol_br.addWidget(self._ollama_status, 1)
-        ll.addLayout(ol_br)
-        lay.addWidget(llm)
-
         # Insertion & Privacy
         ins, il = self._panel("INSERTION & PRIVACY")
         self._cb_clipboard = QCheckBox("Use clipboard paste with save/restore (plain-text clipboards only; rich clipboards are left untouched)")
@@ -1502,7 +1463,7 @@ class HubWindow(QMainWindow):
         for line in (
             "•  Zero cloud, zero account, zero telemetry — audio never leaves your PC.",
             "•  Audio normalization, Silero VAD, Faster-Whisper, and style rewriting run locally.",
-            "•  Optional Ollama polish is strictly limited to loopback (127.0.0.1 / localhost).",
+            "•  Editing is deterministic and offline — MOZHI makes no LLM calls (no Ollama or other local/remote text-generation model).",
             "•  Diagnostic logs never record transcript text, clipboard contents, or window titles.",
             "•  Blocks native password controls and elevated windows automatically (web/Electron password boxes are not reliably detectable).",
         ):
@@ -1575,7 +1536,7 @@ class HubWindow(QMainWindow):
             return
         style_id = normalize_style(self.settings.get("style", "natural"))
         if self.orchestrator is not None and hasattr(self.orchestrator, "editor"):
-            final, method, _w = self.orchestrator.editor.edit(raw, style=style_id, allow_llm=False)
+            final, method, _w = self.orchestrator.editor.edit(raw, style=style_id)
         else:
             from ...editing.rules import apply_rules
             from ...editing.style import apply_style
@@ -1733,45 +1694,6 @@ class HubWindow(QMainWindow):
         self._mic_note.setText(text)
         self._mic_test_bar.setValue(int(min(100, math.sqrt(max(peak, 0.0) * 10.0) * 100)))
         self._btn_test_mic.setEnabled(True)
-
-    # ------------------------------------------------------------------ Ollama
-    def _test_ollama(self) -> None:
-        if self._ollama_thread is not None and self._ollama_thread.is_alive():
-            return
-        self._btn_test_ollama.setEnabled(False)
-        self._ollama_status.setText("Checking loopback Ollama server…")
-        host = self._ollama_host.text().strip() or "http://127.0.0.1:11434"
-        self._save("llm_host", host)
-
-        def work() -> None:
-            from ...editing.llm import OllamaEditor, OllamaConfig
-            ed = OllamaEditor(OllamaConfig(host=host, enabled=True))
-            ok, models, msg = ed.probe(timeout_s=2.5)
-            self.ollama_probe_done.emit(ok, models, msg)
-
-        self._ollama_thread = threading.Thread(target=work, daemon=True, name="mozhi-ollama-probe")
-        self._ollama_thread.start()
-
-    @Slot(bool, object, str)
-    def _on_ollama_probe_done(self, ok: bool, models: list, msg: str) -> None:
-        self._btn_test_ollama.setEnabled(True)
-        if ok:
-            self._ollama_status.setText(f"✓ {msg}")
-            cur = self._ollama_model.currentText().strip()
-            self._ollama_model.blockSignals(True)
-            self._ollama_model.clear()
-            for m in models:
-                self._ollama_model.addItem(m)
-            if cur:
-                if self._ollama_model.findText(cur) < 0:
-                    self._ollama_model.addItem(cur)
-                self._ollama_model.setCurrentText(cur)
-            elif models:
-                self._ollama_model.setCurrentIndex(0)
-                self._save("llm_model", models[0])
-            self._ollama_model.blockSignals(False)
-        else:
-            self._ollama_status.setText(f"Unavailable — {msg}")
 
     # ------------------------------------------------------------------ Models
     def _refresh_models(self) -> None:

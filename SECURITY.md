@@ -36,7 +36,7 @@ data in reports. Use synthetic examples where possible.
 - Affected MOZHI version and commit, if known
 - Windows version and Python version
 - Whether the issue involves audio capture, transcription, editing, insertion,
-  hotkeys, storage, model downloads, or the optional Ollama integration
+  hotkeys, storage, or model downloads
 - Clear reproduction steps and expected versus actual behavior
 - Any privacy or data-exposure impact
 
@@ -46,8 +46,10 @@ data in reports. Use synthetic examples where possible.
 - No account, cloud sync, analytics, or telemetry is built in.
 - Diagnostic logs are designed not to contain transcript text, clipboard
   contents, or window titles.
-- LLM polish is off by default and only permitted against loopback Ollama
-  endpoints (`127.0.0.1`, `localhost`, `::1`).
+- MOZHI has no LLM or local text-generation integration. Editing is
+  deterministic and offline, with no Ollama, llama.cpp, LM Studio, or other
+  local/remote LLM calls. Legacy `llm_*` settings in an existing database are
+  ignored.
 - Text insertion captures the focused window at recording time, skips native
   Windows password controls and elevated windows when MOZHI is not elevated,
   and avoids MOZHI's own windows. Web/Electron password fields are not reliably

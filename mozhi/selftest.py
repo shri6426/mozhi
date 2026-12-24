@@ -57,16 +57,22 @@ def _check_qt_ui() -> tuple[bool, str]:
 
 
 def _check_editing() -> tuple[bool, str]:
+    import importlib.util
+
     from .editing.rules import apply_rules
     from .editing.style import apply_style
 
+    if importlib.util.find_spec("mozhi.editing.llm") is not None:
+        return False, "unexpected bundled LLM client"
+    if importlib.util.find_spec("mozhi.editing.prompts") is not None:
+        return False, "unexpected bundled LLM prompt templates"
     period_case = "The training period was hard."
     root_cause = "We need to find the root cause."
     if apply_rules(period_case).final_text != period_case:
         return False, "spoken-punctuation guard regression"
     if apply_style(root_cause, "formal") != root_cause:
         return False, "formal style regression on 'root cause'"
-    return True, "rules + styles preserve ordinary English"
+    return True, "deterministic rules + styles preserve ordinary English; no LLM client"
 
 
 def _check_storage_paths() -> tuple[bool, str]:

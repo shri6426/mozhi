@@ -60,7 +60,6 @@ class OrchestratorConfig:
     model: str = "base.en"
     language: str | None = None
     initial_prompt: str | None = None
-    enable_llm_polish: bool = False
     style: str = "natural"
     auto_copy_on_no_target: bool = True
 

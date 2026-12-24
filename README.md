@@ -25,8 +25,9 @@ MOZHI is free and open source under the [MIT License](LICENSE).
 - **Dictionary:** custom vocabulary (hotwords) plus automatic text replacements.
 - **History:** searchable local history with raw and final transcript previews
   and configurable retention.
-- **Optional local AI polish:** style-aware rewriting through an Ollama server on
-  loopback (`127.0.0.1` / `localhost`) only. Off by default.
+- **No LLM or local text-generation model:** cleanup rules and writing styles are
+  deterministic and offline. MOZHI does not use Ollama, llama.cpp, LM Studio,
+  or any other local/remote LLM.
 - **Desktop UI:** sidebar Hub, animated floating Flow Bar with live waveform,
   themes and accents, and onboarding.
 - **Careful insertion:** clipboard paste with save/restore, Unicode typing
@@ -38,8 +39,8 @@ MOZHI is free and open source under the [MIT License](LICENSE).
 - Windows 10 or 11
 - Python 3.10+ (developed and tested on Python 3.14)
 - A working microphone
-- Internet access for the one-time model download; fully offline after that
-- Optional: [Ollama](https://ollama.com/) running locally for LLM polish
+- Internet access for the one-time Whisper speech-model download; fully offline
+  after that
 
 ## Install and run
 
@@ -131,11 +132,11 @@ MOZHI is designed to keep your voice and text on your machine.
   - `data\mozhi.sqlite` — settings, history, and dictionary
   - `logs\mozhi.log` — privacy-safe diagnostics (state changes, timings, input
     levels; never transcript text, clipboard contents, or window titles)
-- **Network use is limited to:**
-  - one-time downloads of Whisper models from Hugging Face, triggered by your
-    action (the Silero VAD ONNX asset ships inside the `faster-whisper`
-    dependency and is bundled by the frozen build);
-  - requests to an Ollama server on loopback only, when you enable LLM polish.
+- **Network use is limited to one-time downloads of Whisper models from
+  Hugging Face**, triggered by your action (the Silero VAD ONNX asset ships
+  inside the `faster-whisper` dependency and is bundled by the frozen build).
+  MOZHI makes no LLM or local-model polish requests; nothing is sent to
+  Ollama, llama.cpp, LM Studio, or any other text-generation service.
 - **Clipboard safety:** empty and plain-text clipboards are saved and restored;
   restore is skipped if another app changes the clipboard during the paste.
   Clipboards holding images, files, HTML, RTF, or other rich formats are left
@@ -151,7 +152,7 @@ MOZHI is designed to keep your voice and text on your machine.
 python tests/test_core.py
 ```
 
-The suite covers the rules engine, editor fallbacks, writing styles,
+The suite covers the rules engine, deterministic editor, writing styles,
 storage/retention, orchestrator state machine (fakes plus hands-free, Esc/lock
 cancellation during processing, and tap guard), hotkey chord logic and callback
 ABI, Win32 input struct layout, clipboard safety/round-trip and private
@@ -185,7 +186,7 @@ mozhi/
     app.py          composition root and model manager
     audio/          microphone capture, resampling, devices, chime
     speech/         Faster-Whisper wrapper and model catalog
-    editing/        cleanup rules, writing styles, formatter, Ollama client
+    editing/        cleanup rules, writing styles, deterministic formatter
     core/           orchestrator state machine, event bus, state, errors
     hotkeys/        low-level keyboard hook and shortcut presets
     insert/         clipboard/typing insertion, focus and safety guards
@@ -207,7 +208,8 @@ mozhi/
 - Windows only. The hotkey hook and insertion layer use Win32 APIs.
 - Web/Electron password boxes are not reliably detectable; native Windows
   password controls are blocked.
-- LLM polish requires a separate local Ollama installation.
+- Editing is deterministic (rules and writing styles); there is no LLM or local
+  text-generation polish.
 
 ## Contributing
 
