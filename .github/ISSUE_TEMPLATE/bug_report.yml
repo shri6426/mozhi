@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a reproducible problem with MOZHI.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve MOZHI. **Do not report security vulnerabilities here** — see `SECURITY.md` in the repository (Security tab) instead.
+
+        Please remove transcripts, personal names, and other private data from logs and screenshots before posting.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open MOZHI and ...
+        2. Hold Win+Shift and say ...
+        3. Release and observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - MOZHI version:
+        - Windows version:
+        - Python version:
+        - Install method: pip editable / other
+        - Microphone:
+        - Whisper model:
+        - Writing style:
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: Relevant privacy-safe lines from `%LOCALAPPDATA%\MOZHI\logs\mozhi.log`. Remove anything personal first.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I removed private information from logs, screenshots, and text in this report.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md).
+          required: true

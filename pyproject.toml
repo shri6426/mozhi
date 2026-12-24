@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mozhi"
+version = "0.1.0"
+description = "Offline-first, privacy-first Windows dictation app (press, speak, release)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "MOZHI contributors"}]
+keywords = [
+    "dictation",
+    "speech-to-text",
+    "whisper",
+    "offline",
+    "privacy",
+    "windows",
+    "voice-typing",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+dependencies = [
+    "PySide6>=6.5",
+    "sounddevice>=0.4",
+    "psutil>=5.9",
+    "pywin32>=306",
+    "faster-whisper>=1.0",
+    "onnxruntime>=1.15",
+    "numpy>=1.24",
+    "huggingface-hub>=0.16",
+    "tqdm>=4.60",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+mozhi = "mozhi.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mozhi*"]
+
+[tool.setuptools.package-data]
+"mozhi.ui" = ["*.svg"]
