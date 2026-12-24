@@ -197,13 +197,12 @@ _FORMAL_PHRASES: list[tuple[str, str]] = [
     ("oughta", "ought to"),
     ("kinda", "somewhat"),
     ("sorta", "somewhat"),
-    ("kind of", "somewhat"),
-    ("sort of", "somewhat"),
+    # "kind of" / "sort of" / "a bit" are deliberately NOT rewritten: they are
+    # ordinary noun phrases ("what kind of car", "a bit of time") far too often.
     ("lots of", "numerous"),
     ("a lot of", "many"),
     ("tons of", "a large number of"),
     ("a bunch of", "several"),
-    ("a bit", "slightly"),
     # Casual slang / text shorthand
     ("tysm", "thank you very much"),
     ("thx", "thank you"),
@@ -275,7 +274,8 @@ _FORMAL_PHRASES: list[tuple[str, str]] = [
     ("kids", "children"),
     ("til", "until"),
     ("till", "until"),
-    ("cause", "because"),
+    # Only unambiguous reductions become "because". Plain "cause" is left alone
+    # so "root cause", "cause and effect", and "cause problems" stay intact.
     ("'cause", "because"),
     ("cuz", "because"),
     ("coz", "because"),
@@ -298,6 +298,12 @@ _FORMAL_VOCATIVES_RE = re.compile(
 # Mid-sentence casual fillers ("... like ..." when clearly filler, ", you know," etc.)
 _FORMAL_MID_FILLERS_RE = re.compile(
     r"(?i),\s*(?:honestly|literally|basically|actually|you know|i mean|to be honest|at the end of the day)\s*,"
+)
+
+# Sentence-opening discourse fillers in concise mode. Requiring the comma keeps
+# real emphasis such as "I literally ran five miles." intact.
+_CONCISE_OPENER_RE = re.compile(
+    r"(?i)(^|(?<=[.!?]\s)|(?<=\n))(?:basically|actually|literally|honestly)\s*,\s*"
 )
 
 # Wordy phrases trimmed in concise mode.
@@ -326,10 +332,8 @@ _CONCISE_PHRASES: list[tuple[str, str]] = [
     ("i just wanted to", ""),
     ("i think that maybe", "perhaps"),
     ("if you could possibly", "please"),
-    ("basically", ""),
-    ("actually", ""),
-    ("literally", ""),
-    ("honestly", ""),
+    # basically/actually/literally/honestly are handled only in comma-set-off
+    # discourse positions (_CONCISE_OPENER_RE / _FORMAL_MID_FILLERS_RE).
     ("gonna", "going to"),
     ("wanna", "want to"),
     ("gotta", "need to"),
@@ -455,6 +459,7 @@ def apply_style(text: str, style: str = "natural") -> str:
 
     if s == "concise":
         out = _FORMAL_VOCATIVES_RE.sub("", out)
+        out = _CONCISE_OPENER_RE.sub(r"\1", out)
         out = _FORMAL_MID_FILLERS_RE.sub(", ", out)
         out = _apply_pairs(out, _CONCISE_PHRASE_PAIRS)
         out = _tidy_spacing(out)

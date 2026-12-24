@@ -46,8 +46,11 @@ pytest tests/test_core.py
 ```
 
 Please add or update a test in `tests/test_core.py` whenever you fix a bug or
-change behavior in the rules engine, state machine, hotkeys, insertion logic, or
-storage layer.
+change behavior in the rules engine, state machine, hotkeys, insertion logic,
+storage layer, CLI/packaging helpers, or diagnostics.
+
+To check a local frozen build or Windows installer, see the build section in
+`README.md` and run `MOZHI.exe --self-test`.
 
 ## Where things live
 
@@ -56,13 +59,14 @@ storage layer.
 | Composition root, model manager | `mozhi/app.py` |
 | Orchestrator state machine, events, errors | `mozhi/core/` |
 | Microphone capture and devices | `mozhi/audio/` |
-| Whisper, VAD, model catalog | `mozhi/speech/` |
+| Whisper wrapper and model catalog (Silero VAD comes bundled with faster-whisper) | `mozhi/speech/` |
 | Cleanup rules, writing styles, Ollama client | `mozhi/editing/` |
 | Global hotkey hook and presets | `mozhi/hotkeys/` |
 | Clipboard/typing insertion | `mozhi/insert/` |
 | Win32 bindings, paths, diagnostics | `mozhi/platform/` |
 | SQLite schema, repositories, retention | `mozhi/storage/` |
 | Hub, onboarding, Flow Bar, tray, theme | `mozhi/ui/` |
+| PyInstaller/Inno Setup packaging and release build script | `packaging/` |
 | Tests | `tests/test_core.py` |
 
 ## Coding guidelines

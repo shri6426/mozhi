@@ -31,6 +31,8 @@ redistributing a bundled installer.
 - **Whisper models** are not bundled with MOZHI. They are downloaded once from
   Hugging Face by the user's explicit action (onboarding / Models tab) and then
   run fully offline.
-- **Silero VAD** (`silero_vad.onnx`) is likewise downloaded on demand.
+- **Silero VAD** (`silero_vad_v6.onnx`) ships inside the `faster-whisper`
+  dependency and is included in the frozen Windows bundle; MOZHI does not
+  download it separately.
 - **Ollama** is optional and not bundled; MOZHI only talks to a loopback
   (`127.0.0.1`) Ollama server when the user enables LLM polish.

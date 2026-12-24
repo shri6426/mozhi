@@ -48,11 +48,17 @@ data in reports. Use synthetic examples where possible.
   contents, or window titles.
 - LLM polish is off by default and only permitted against loopback Ollama
   endpoints (`127.0.0.1`, `localhost`, `::1`).
-- Text insertion captures the focused window at recording time, skips password
-  fields and elevated windows when MOZHI is not elevated, and avoids MOZHI's own
-  windows.
-- Models are downloaded on demand over HTTPS from Hugging Face and the Silero
-  VAD repository; model files are not bundled in the source repository.
+- Text insertion captures the focused window at recording time, skips native
+  Windows password controls and elevated windows when MOZHI is not elevated,
+  and avoids MOZHI's own windows. Web/Electron password fields are not reliably
+  detectable and should not be relied on as protected.
+- Clipboard save/restore only replaces empty or plain-text clipboards; rich and
+  non-text clipboard contents are never overwritten, and temporary paste clips
+  are marked excluded from clipboard history/cloud sync where supported.
+- Whisper models are downloaded on demand over HTTPS from Hugging Face; model
+  files are not bundled in the source repository. The Silero VAD ONNX asset
+  ships inside the `faster-whisper` dependency and is bundled by the frozen
+  build; MOZHI does not download it separately.
 
 ## Out of scope
 

@@ -1450,7 +1450,7 @@ class HubWindow(QMainWindow):
 
         # Insertion & Privacy
         ins, il = self._panel("INSERTION & PRIVACY")
-        self._cb_clipboard = QCheckBox("Use clipboard paste with save/restore")
+        self._cb_clipboard = QCheckBox("Use clipboard paste with save/restore (plain-text clipboards only; rich clipboards are left untouched)")
         self._cb_clipboard.setChecked(self.settings.get("clipboard_restore", "true") == "true")
         self._cb_clipboard.stateChanged.connect(lambda s: self._save("clipboard_restore", "true" if s == 2 else "false"))
         il.addWidget(self._cb_clipboard)
@@ -1504,7 +1504,7 @@ class HubWindow(QMainWindow):
             "•  Audio normalization, Silero VAD, Faster-Whisper, and style rewriting run locally.",
             "•  Optional Ollama polish is strictly limited to loopback (127.0.0.1 / localhost).",
             "•  Diagnostic logs never record transcript text, clipboard contents, or window titles.",
-            "•  Skips password fields and elevated windows automatically.",
+            "•  Blocks native password controls and elevated windows automatically (web/Electron password boxes are not reliably detectable).",
         ):
             lbl = QLabel(line)
             lbl.setWordWrap(True)

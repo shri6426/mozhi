@@ -6,6 +6,7 @@ import sys
 import time
 import re
 import ctypes
+import threading
 from pathlib import Path
 import tempfile
 import os
@@ -464,6 +465,79 @@ def test_esc_cancels_handsfree_without_insert():
     orch.stop()
 
 
+def _cancel_during_processing(kind: str):
+    """Esc or desktop lock arriving mid-transcription must suppress insertion."""
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingTranscriber(FakeTranscriber):
+        def transcribe(self, pcm, *, language=None, initial_prompt=None):
+            started.set()
+            release.wait(3.0)
+            return super().transcribe(pcm, language=language, initial_prompt=initial_prompt)
+
+    bus = EventBus()
+    results = []
+    errors = []
+    bus.subscribe("dictation_done", lambda e: results.append(e.payload))
+    bus.subscribe("error", lambda e: errors.append(e.payload))
+    capture = FakeCapture()
+    inserter = FakeInserter()
+    orch = Orchestrator(bus, capture, BlockingTranscriber("secret text"),
+                        FakeEditor(), inserter,
+                        config=OrchestratorConfig(min_hold_ms=10))
+    orch.start()
+    try:
+        bus.publish(Event("ptt_down", {}))
+        assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+        bus.publish(Event("ptt_up", {}))
+        assert started.wait(2.0), "transcription never started"
+        t0 = time.perf_counter()
+        bus.publish(Event(kind, {}))
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.15, f"{kind} handler blocked for {elapsed:.2f}s"
+        release.set()
+        assert orch.wait_idle(2.0), orch.session.state
+        assert inserter.calls == 0, "cancelled dictation was inserted"
+        assert not results, results
+        assert not errors, errors
+        # The next dictation must still work after an aborted pipeline.
+        bus.publish(Event("ptt_down", {}))
+        assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+        bus.publish(Event("ptt_up", {}))
+        assert _wait_for(lambda: len(results) == 1, timeout=3.0), results
+        assert inserter.inserted == "SECRET TEXT"
+    finally:
+        release.set()
+        orch.stop()
+
+
+def test_esc_during_transcription_suppresses_insertion():
+    _cancel_during_processing("esc")
+
+
+def test_desktop_lock_during_transcription_suppresses_insertion():
+    _cancel_during_processing("session_desktop_lock")
+
+
+def test_cli_meta_flags():
+    import contextlib
+    import io
+    import mozhi
+    from mozhi.app import main
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert main(["--version"]) == 0
+    assert mozhi.__version__ in buf.getvalue(), buf.getvalue()
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        assert main(["--help"]) == 0
+    assert "--self-test" in buf.getvalue(), buf.getvalue()
+    assert "--version" in buf.getvalue(), buf.getvalue()
+
+
 # ------------------------------------------------------------------ circuit breaker
 def test_circuit_breaker_opens():
     cb = CircuitBreaker(max_failures=2, cooldown_s=60)
@@ -724,14 +798,137 @@ def test_input_struct_abi():
 
 def test_clipboard_roundtrip_restores_previous():
     from mozhi.insert.inserter import Clipboard
-    had_text = Clipboard.has_text()
-    previous = Clipboard.get_text() if had_text else ""
+    # Never destroy rich/non-text clipboard contents just to run a test.
+    safe, previous = Clipboard.snapshot_text_only()
+    if not safe:
+        print("  (skipped: clipboard holds rich/non-text content)")
+        return
     try:
-        Clipboard.set_text("mozhi clipboard test ✓")
+        Clipboard.set_text("mozhi clipboard test ✓", private=True)
         assert Clipboard.get_text() == "mozhi clipboard test ✓"
     finally:
-        if had_text:
+        if previous:
             Clipboard.set_text(previous)
+        else:
+            Clipboard.clear()
+
+
+def test_clipboard_safe_format_classifier_and_private_clip():
+    import win32clipboard
+    import win32con
+    from mozhi.insert.inserter import (
+        Clipboard, _is_safe_text_formats, _PRIVATE_CLIPBOARD_FORMATS,
+    )
+    # Pure classifier cases
+    assert _is_safe_text_formats([]) is True
+    assert _is_safe_text_formats([
+        win32con.CF_UNICODETEXT, win32con.CF_LOCALE,
+        win32con.CF_TEXT, win32con.CF_OEMTEXT,
+    ]) is True
+    assert _is_safe_text_formats([win32con.CF_UNICODETEXT, win32con.CF_HDROP]) is False
+    assert _is_safe_text_formats([win32con.CF_UNICODETEXT, 49161]) is False  # HTML Format
+    assert _is_safe_text_formats([win32con.CF_DIB]) is False
+
+    safe, previous = Clipboard.snapshot_text_only()
+    if not safe:
+        print("  (skipped live clipboard check: clipboard holds rich/non-text content)")
+        return
+    try:
+        Clipboard.set_text("mozhi private clip probe", private=True)
+        assert Clipboard.get_text() == "mozhi private clip probe"
+        win32clipboard.OpenClipboard()
+        try:
+            names = set()
+            fmt = 0
+            while True:
+                fmt = win32clipboard.EnumClipboardFormats(fmt)
+                if not fmt:
+                    break
+                try:
+                    names.add(win32clipboard.GetClipboardFormatName(fmt))
+                except Exception:
+                    pass
+        finally:
+            win32clipboard.CloseClipboard()
+        for expected in _PRIVATE_CLIPBOARD_FORMATS:
+            assert expected in names, (expected, names)
+    finally:
+        if previous:
+            Clipboard.set_text(previous)
+        else:
+            Clipboard.clear()
+
+
+def test_diag_log_writes_asynchronously_and_flushes():
+    from mozhi.platform.diag import DiagLog
+    tmp = tempfile.NamedTemporaryFile(suffix=".log", delete=False)
+    tmp.close()
+    path = Path(tmp.name)
+    log = DiagLog(path=path)
+    try:
+        log.write("status: async diag probe")
+        assert log.flush(2.0), "writer thread did not flush in time"
+        text = path.read_text(encoding="utf-8")
+        assert "status: async diag probe" in text, text
+    finally:
+        log.close()
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def test_rules_do_not_corrupt_ordinary_period_and_comma_phrases():
+    cases = [
+        "The training period was hard.",
+        "This is a comma-separated list.",
+        "We are launching a new line of products.",
+        "She got her period.",
+        "The training period.",
+        "Put this in column a colon b.",
+    ]
+    for s in cases:
+        out = apply_rules(s).final_text
+        assert out == s, (s, out)
+
+
+def test_styles_preserve_meaning_in_ambiguous_phrases():
+    from mozhi.editing.style import apply_style
+    # Formal: "cause" as a noun and "kind of" / "a bit of" as noun phrases.
+    for s in (
+        "We need to find the root cause.",
+        "What kind of car is that?",
+        "We have a bit of time.",
+    ):
+        out = apply_style(s, "formal")
+        assert out == s, (s, out)
+    # Concise: "literally" is real emphasis unless comma-set-off.
+    out = apply_style("I literally ran five miles.", "concise")
+    assert "literally" in out, out
+    out = apply_style("Basically, I literally ran five miles.", "concise")
+    assert out.startswith("I literally ran"), out
+    # Unambiguous casual reductions still expand in formal mode.
+    out = apply_style("I am tired cuz I ran.", "formal")
+    assert "because" in out.lower(), out
+    out = apply_style("I am tired 'cause I ran.", "formal")
+    assert "because" in out.lower(), out
+
+
+def test_single_instance_show_event_roundtrip():
+    from mozhi.platform.win import (
+        CloseHandle, create_show_event, signal_existing_instance, wait_show_event,
+    )
+    name = f"Local\\MOZHI_TestShowEvent_{os.getpid()}"
+    handle = create_show_event(name)
+    assert handle, "could not create named show event"
+    try:
+        assert wait_show_event(handle, 0) is False
+        assert signal_existing_instance(name) is True
+        assert wait_show_event(handle, 1000) is True
+        # Auto-reset event is consumed by the wait above.
+        assert wait_show_event(handle, 0) is False
+    finally:
+        CloseHandle(handle)
 
 
 def test_elevation_check_runs():

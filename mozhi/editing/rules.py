@@ -68,22 +68,53 @@ REPEATED_WORD_RE = re.compile(r"\b(\w+)\s+\1\b", re.I)
 _KEEP_REPEATS = frozenset({"had", "that", "very", "far", "long", "bye", "ha", "no"})
 
 # Spoken punctuation tokens -> symbols (only when spoken_punctuation enabled).
-# "period" and "colon" are guarded so real phrases like "time period" or
-# "a period of time" are never corrupted into "time. of time".
+# Ambiguous English words ("period", "comma", "colon", "new line", ...) are
+# heavily guarded so ordinary prose is never corrupted. Examples that must stay
+# untouched: "The training period was hard.", "a comma-separated list",
+# "a new line of products", "colon cancer", "root cause".
+_PERIOD_BEFORE_GUARD = (
+    "a", "an", "the", "this", "that", "these", "those", "my", "your", "his",
+    "her", "our", "their", "its", "time", "grace", "trial", "pay", "billing",
+    "notice", "waiting", "long", "short", "training", "probation",
+    "probationary", "incubation", "gestation", "rest", "recovery", "cooling",
+    "warming", "heating", "testing", "school", "holiday", "tax", "warranty",
+    "guarantee", "subscription", "transition", "adjustment", "settlement",
+    "repayment", "interest", "lock", "menstrual", "colonial", "romantic",
+    "baroque", "classical", "historical", "qualifying", "vesting",
+    "assessment", "evaluation", "review", "extension", "renewal",
+    "cancellation", "academic", "fiscal", "reporting", "accounting",
+    "payback", "payoff", "honeymoon", "sabbatical", "lease", "rent",
+    "promotional", "introductory", "wait", "turnaround", "lead", "delivery",
+)
+_PERIOD_AFTER_GUARD = (
+    "of", "in", "for", "was", "were", "is", "are", "has", "have", "had",
+    "ended", "ends", "end", "will", "would", "can", "could", "should", "may",
+    "might", "must", "seems", "seemed", "lasts", "lasted", "continued",
+    "continues", "when", "where", "which", "that", "who", "and", "or", "but",
+    "while", "because", "so", "as", "if", "unless", "until", "before",
+    "after", "during", "without", "with", "to", "from", "by", "at", "on",
+)
+_PERIOD_PREV_LOOKBEHIND = "".join(
+    rf"(?<!{re.escape(w)}\s)" for w in sorted(_PERIOD_BEFORE_GUARD, key=len, reverse=True)
+)
+_PERIOD_NEXT_GUARD = "|".join(
+    re.escape(w) for w in sorted(_PERIOD_AFTER_GUARD, key=len, reverse=True)
+)
+
 SPOKEN_PUNCT = [
     (r"\bnew paragraph\b", "\n\n"),
-    (r"\bnew line\b|\bnewline\b", "\n"),
-    (r"\bfull stop\b", "."),
-    (r"(?<!time\s)(?<!grace\s)(?<!trial\s)(?<!pay\s)(?<!billing\s)(?<!notice\s)(?<!waiting\s)(?<!long\s)(?<!short\s)(?<!the\s)(?<!this\s)(?<!that\s)(?<!a\s)\bperiod\b(?!\s+of\b)(?!\s+in\b)(?!\s+for\b)(?!\s+ended\b)(?!\s+ends\b)", "."),
-    (r"\bcomma\b", ","),
+    (r"\bnew line\b(?!\s+(?:of|in|for|item|product|products|business)\b)|\bnewline\b", "\n"),
+    (r"(?<!a\s)(?<!the\s)\bfull stop\b", "."),
+    (rf"{_PERIOD_PREV_LOOKBEHIND}\bperiod\b(?!\s*[-–—])(?!\s+(?:{_PERIOD_NEXT_GUARD})\b)", "."),
+    (r"\bcomma\b(?!\s*[-–—])(?!\s+(?:separated|delimited|spliced|separating)\b)", ","),
     (r"\bquestion mark\b", "?"),
     (r"\bexclamation mark\b|\bexclamation point\b", "!"),
     (r"\bopen quote\b", '"'),
     (r"\bclose quote\b", '"'),
     (r"\bopen paren\b|\bopen parenthesis\b", "("),
     (r"\bclose paren\b|\bclose parenthesis\b", ")"),
-    (r"(?<!the\s)(?<!a\s)\bcolon\b(?!\s+(?:is|was|can|cancer|health)\b)", ":"),
-    (r"\bsemicolon\b", ";"),
+    (r"(?<!the\s)(?<!a\s)\bcolon\b(?!\s*[-–—])(?!\s+(?:is|was|can|cancer|health|separated|delimited)\b)", ":"),
+    (r"\bsemicolon\b(?!\s*[-–—])(?!\s+(?:separated|delimited)\b)", ";"),
 ]
 
 

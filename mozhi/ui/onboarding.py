@@ -25,7 +25,7 @@ class OnboardingWizard(QDialog):
 
         self._step = 0
         self._selected_mic: int | None = None
-        self._selected_model: str = "small.en"
+        self._selected_model: str = "base.en"
         self._selected_style: str = "natural"
         self._model_chosen = False
         self._pages = [
@@ -99,7 +99,7 @@ class OnboardingWizard(QDialog):
                 pass
         elif self._step == 1 and hasattr(self, "_model_combo"):
             try:
-                self._selected_model = self._model_combo.currentData() or "small.en"
+                self._selected_model = self._model_combo.currentData() or "base.en"
                 self._model_chosen = True
             except RuntimeError:
                 pass
@@ -168,7 +168,7 @@ class OnboardingWizard(QDialog):
                     if i >= 0:
                         break
         if i < 0:
-            i = self._model_combo.findData("small.en")
+            i = self._model_combo.findData("base.en")
         if i >= 0:
             self._model_combo.setCurrentIndex(i)
         lay.addWidget(self._model_combo)
@@ -176,7 +176,7 @@ class OnboardingWizard(QDialog):
         self._progress.setRange(0, 0)
         self._progress.hide()
         lay.addWidget(self._progress)
-        note = QLabel("Small English gives stronger accuracy on casual speech and accents.")
+        note = QLabel("Base English is the lightweight ~140 MB default. Small English (~464 MB) gives stronger accuracy on casual speech and accents.")
         note.setObjectName("Muted")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -247,7 +247,7 @@ class OnboardingWizard(QDialog):
         return self._selected_mic
 
     def selected_model_id(self) -> str:
-        return self._selected_model or "small.en"
+        return self._selected_model or "base.en"
 
     def selected_style_id(self) -> str:
         return self._selected_style or "natural"

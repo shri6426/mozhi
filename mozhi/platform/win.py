@@ -310,8 +310,34 @@ CloseHandle.restype = wintypes.BOOL
 GetCurrentProcessId = kernel32.GetCurrentProcessId
 GetCurrentProcessId.restype = wintypes.DWORD
 
-# Mutex name for single-instance enforcement
+# Mutex / auto-reset event names for single-instance enforcement
 MUTEX_NAME = "Local\\MOZHI_SingleInstance_v1"
+SHOW_EVENT_NAME = "Local\\MOZHI_ShowExistingInstance_v1"
+
+CreateEventW = kernel32.CreateEventW
+CreateEventW.restype = wintypes.HANDLE
+CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+
+OpenEventW = kernel32.OpenEventW
+OpenEventW.restype = wintypes.HANDLE
+OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+
+SetEvent = kernel32.SetEvent
+SetEvent.restype = wintypes.BOOL
+SetEvent.argtypes = [wintypes.HANDLE]
+
+WaitForSingleObject = kernel32.WaitForSingleObject
+WaitForSingleObject.restype = wintypes.DWORD
+WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+
+AllowSetForegroundWindow = user32.AllowSetForegroundWindow
+AllowSetForegroundWindow.restype = wintypes.BOOL
+AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+
+EVENT_MODIFY_STATE = 0x0002
+ASFW_ANY = 0xFFFFFFFF
+WAIT_OBJECT_0 = 0
+WAIT_TIMEOUT = 0x102
 
 
 def create_single_instance_mutex() -> ctypes.wintypes.HANDLE | None:
@@ -325,3 +351,41 @@ def create_single_instance_mutex() -> ctypes.wintypes.HANDLE | None:
         kernel32.CloseHandle(h)
         return None
     return h
+
+
+def create_show_event(name: str = SHOW_EVENT_NAME):
+    """Create the auto-reset event the first instance polls for 'show Hub'."""
+    try:
+        return CreateEventW(None, False, False, name) or None
+    except Exception:
+        return None
+
+
+def signal_existing_instance(name: str = SHOW_EVENT_NAME) -> bool:
+    """Ask the already-running instance to show/focus its Hub window."""
+    try:
+        # The second process was just launched by the user, so it may pass on
+        # foreground-activation permission to the first instance.
+        AllowSetForegroundWindow(ASFW_ANY)
+    except Exception:
+        pass
+    try:
+        h = OpenEventW(EVENT_MODIFY_STATE, False, name)
+        if not h:
+            return False
+        try:
+            return bool(SetEvent(h))
+        finally:
+            CloseHandle(h)
+    except Exception:
+        return False
+
+
+def wait_show_event(handle, timeout_ms: int = 0) -> bool:
+    """True when a show request was signalled (auto-reset consumes it)."""
+    if not handle:
+        return False
+    try:
+        return int(WaitForSingleObject(handle, max(0, int(timeout_ms)))) == WAIT_OBJECT_0
+    except Exception:
+        return False

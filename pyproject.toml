@@ -57,6 +57,9 @@ issues = "https://github.com/shri6426/mozhi/issues"
 dev = [
     "pytest>=8.0",
 ]
+build = [
+    "pyinstaller>=6.16",
+]
 
 [project.scripts]
 mozhi = "mozhi.__main__:main"

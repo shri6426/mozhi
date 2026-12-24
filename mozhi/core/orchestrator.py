@@ -94,6 +94,17 @@ class Orchestrator:
         self._worker: Optional[threading.Thread] = None
         self._limit_timer: Optional[threading.Timer] = None
         self._last_context: str | None = None
+        # Set immediately from the publisher thread (keyboard hook / session
+        # notification) when Esc or desktop-lock arrives while a session is
+        # live. The worker is busy inside transcribe/edit during processing, so
+        # a queued Esc alone could not stop the result from being inserted.
+        self._cancel_requested = threading.Event()
+        self._cancellable_states = (
+            SessionState.RECORDING,
+            SessionState.FINALIZING,
+            SessionState.TRANSCRIBING,
+            SessionState.EDITING,
+        )
 
     # ------------------------------------------------------------------ bus wiring
     def wire(self) -> None:
@@ -104,9 +115,21 @@ class Orchestrator:
         b.subscribe("ptt_up", lambda e: self._q.put((self._on_ptt_up, e)))
         b.subscribe("ptt_tap", lambda e: self._q.put((self._on_ptt_tap, e)))
         b.subscribe("handsfree_toggle", lambda e: self._q.put((self._on_handsfree_toggle, e)))
-        b.subscribe("esc", lambda e: self._q.put((self._on_esc, e)))
-        b.subscribe("session_desktop_lock", lambda e: self._q.put((self._on_desktop_lock, e)))
+        b.subscribe("esc", self._on_control_signal)
+        b.subscribe("session_desktop_lock", self._on_control_signal)
         self._bus_wired = True
+
+    def _on_control_signal(self, event: Event) -> None:
+        """Non-blocking publisher-thread handler for Esc / desktop lock."""
+        try:
+            if event.kind == "session_desktop_lock":
+                self._cancel_requested.set()
+            elif self.session.state in self._cancellable_states:
+                self._cancel_requested.set()
+        except Exception:
+            pass
+        handler = self._on_desktop_lock if event.kind == "session_desktop_lock" else self._on_esc
+        self._q.put((handler, event))
 
     # ------------------------------------------------------------------ public API
     def start(self) -> None:
@@ -190,6 +213,7 @@ class Orchestrator:
 
     def _reset_to_idle(self) -> None:
         self._cancel_limit_timer()
+        self._cancel_requested.clear()
         self.session = Session()
         self._armed_at = 0.0
         self._started_at = 0.0
@@ -337,6 +361,18 @@ class Orchestrator:
             self.session.transition(SessionState.CANCELLED)
             self._reset_to_idle()
 
+    def _abort_if_cancelled(self) -> bool:
+        """Exit the processing pipeline without inserting if Esc/lock arrived."""
+        if not self._cancel_requested.is_set():
+            return False
+        try:
+            self.capture.cancel()
+        except Exception:
+            pass
+        self.session.transition(SessionState.CANCELLED)
+        self._reset_to_idle()
+        return True
+
     def _on_desktop_lock(self, event: Event) -> None:
         if self.session.state in (SessionState.RECORDING, SessionState.FINALIZING,
                                   SessionState.TRANSCRIBING, SessionState.EDITING):
@@ -348,16 +384,25 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ pipeline
     def _finalize(self, pcm: bytes) -> None:
+        if self._abort_if_cancelled():
+            return
         self.session.transition(SessionState.TRANSCRIBING)
         self._emit_status("transcribing")
         try:
             self.transcriber.warmup()
+            if self._abort_if_cancelled():
+                return
             raw, meta = self.transcriber.transcribe(
                 pcm, language=self.config.language,
                 initial_prompt=self.config.initial_prompt,
             )
         except Exception as exc:  # pragma: no cover - depends on backend
-            self._fail("ASR_ERROR")
+            if not self._abort_if_cancelled():
+                self._fail("ASR_ERROR")
+            return
+        # Esc / desktop lock during transcription must discard the result and
+        # never paste or type it into whatever is focused now.
+        if self._abort_if_cancelled():
             return
         if not raw or not raw.strip():
             self.session.transition(SessionState.NOSPEECH)
@@ -375,6 +420,8 @@ class Orchestrator:
             )
         except Exception:
             final, method, warnings = raw, "rules_fallback", ["editor failed; using raw"]
+        if self._abort_if_cancelled():
+            return
         self.session.final_text = final
         self.session.method = method
         self.session.warnings = warnings

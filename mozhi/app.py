@@ -11,18 +11,27 @@ import queue
 import sys
 import threading
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
+from . import __version__
+from ._streams import ensure_std_streams
 from .platform.paths import models_dir
 from .platform.diag import DiagLog
-from .platform.win import create_single_instance_mutex, is_admin
+from .platform.win import (
+    CloseHandle,
+    create_show_event,
+    create_single_instance_mutex,
+    is_admin,
+    signal_existing_instance,
+    wait_show_event,
+)
 from .core.bus import EventBus, Event
 from .core.state import SessionState
 from .core.orchestrator import Orchestrator, OrchestratorConfig
 from .hotkeys import HotkeyService, get_shortcut_preset, DEFAULT_PRESET_ID
 from .audio.capture import AudioCapture as SoundDeviceCapture
 from .audio.chime import play_start_chime, play_stop_chime
-from .speech.vad import SileroVad
 from .speech.transcriber import FasterWhisperTranscriber
 from .speech.models import is_downloaded
 from .editing import TextEditor, RuleConfig, OllamaEditor, OllamaConfig, normalize_style
@@ -83,9 +92,12 @@ class MozhiApp:
     def __init__(self) -> None:
         self._mutex = create_single_instance_mutex()
         if self._mutex is None:
-            print("MOZHI is already running.", file=sys.stderr)
+            # Ask the running instance to show/focus its Hub, then exit quietly.
+            signal_existing_instance()
+            print("MOZHI is already running — focusing the existing window.", file=sys.stderr)
             sys.exit(0)
 
+        self._show_event = create_show_event()
         self.app = QApplication(sys.argv)
 
         self.bus = EventBus()
@@ -110,10 +122,7 @@ class MozhiApp:
         mic_index = self._parse_mic_index(settings.get("mic_index"))
         self.capture = SoundDeviceCapture(device=mic_index, max_buffer_s=300.0)
 
-        # VAD
-        self.vad = SileroVad()
-
-        # Transcriber
+        # Transcriber (uses Faster-Whisper's bundled Silero VAD ONNX asset)
         model_id = settings.get("model", "base.en")
         beam_size = self._parse_int(settings.get("beam_size", "5"), 5)
         device_pref = settings.get("device", "auto")
@@ -225,6 +234,15 @@ class MozhiApp:
         )
         self.hotkeys.start()
 
+        # Poll the single-instance show event from the UI thread so launching
+        # MOZHI again focuses the existing Hub instead of silently doing nothing.
+        # Started before onboarding so a second launch while the modal wizard is
+        # open raises the wizard too (its exec() runs a nested event loop).
+        self._show_timer = QTimer(self.app)
+        self._show_timer.setInterval(300)
+        self._show_timer.timeout.connect(self._poll_show_request)
+        self._show_timer.start()
+
         # Onboarding on first run
         self._first_run = settings.get("onboarded", "false") == "false"
         if self._first_run:
@@ -245,6 +263,21 @@ class MozhiApp:
             pass
 
     # ---------------------------------------------------------------- helpers
+    def _poll_show_request(self) -> None:
+        if not wait_show_event(self._show_event, 0):
+            return
+        try:
+            self.diag.write("show_requested")
+            target = QApplication.activeModalWidget() or self.hub
+            if target.isMinimized():
+                target.showNormal()
+            else:
+                target.show()
+            target.raise_()
+            target.activateWindow()
+        except Exception:
+            pass
+
     def _maybe_chime(self, event: Event) -> None:
         st = event.payload
         if not isinstance(st, str):
@@ -436,6 +469,10 @@ class MozhiApp:
         return self.app.exec()
 
     def quit(self) -> None:
+        try:
+            self._show_timer.stop()
+        except Exception:
+            pass
         for fn in (
             self.orchestrator.stop,
             self.hotkeys.stop,
@@ -449,13 +486,37 @@ class MozhiApp:
             except Exception:
                 pass
         try:
+            if self._show_event:
+                CloseHandle(self._show_event)
+                self._show_event = None
+        except Exception:
+            pass
+        try:
             self.diag.write("shutdown")
+            self.diag.close(timeout=0.5)
         except Exception:
             pass
         self.app.exit(0)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ensure_std_streams()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--version" in args or "-V" in args:
+        print(f"MOZHI {__version__}", flush=True)
+        return 0
+    if "--self-test" in args:
+        from .selftest import run_self_test
+
+        return run_self_test()
+    if "--help" in args or "-h" in args:
+        print(
+            "MOZHI - offline-first, privacy-first Windows dictation\n\n"
+            "Usage: mozhi [--version] [--self-test]\n"
+            "Launch without arguments to start the app.",
+            flush=True,
+        )
+        return 0
     try:
         app = MozhiApp()
         return app.run()

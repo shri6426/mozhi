@@ -132,6 +132,12 @@ ERRORS: dict[str, MozhiError] = {
         automatic_action="No automatic retry by default.",
         retryable=True,
     ),
+    "CLIPBOARD_UNSAFE": MozhiError(
+        code="CLIPBOARD_UNSAFE",
+        user_message="Your clipboard has non-text or rich content, so it was left untouched. Enable typing fallback to insert without changing the clipboard.",
+        automatic_action="Do not modify clipboard; require typing fallback.",
+        retryable=False,
+    ),
     "DB_ERROR": MozhiError(
         code="DB_ERROR",
         user_message="History could not be saved. Dictation will still work.",
