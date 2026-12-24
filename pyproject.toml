@@ -13,9 +13,9 @@ license-files = ["LICENSE"]
 authors = [{name = "MOZHI contributors"}]
 # Update these URLs after creating the GitHub repository.
 [project.urls]
-homepage = "https://github.com/<your-username>/mozhi"
-repository = "https://github.com/<your-username>/mozhi"
-issues = "https://github.com/<your-username>/mozhi/issues"
+homepage = "https://github.com/shri6426/mozhi"
+repository = "https://github.com/shri6426/mozhi"
+issues = "https://github.com/shri6426/mozhi/issues"
 
 keywords = [
     "dictation",

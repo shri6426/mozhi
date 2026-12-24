@@ -45,7 +45,7 @@ MOZHI is free and open source under the [MIT License](LICENSE).
 ### From a GitHub checkout (recommended for development)
 
 ```powershell
-git clone https://github.com/<your-username>/mozhi.git
+git clone https://github.com/shri6426/mozhi.git
 cd mozhi
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -57,7 +57,7 @@ python -m mozhi
 ### Install directly from GitHub (no checkout)
 
 ```powershell
-python -m pip install git+https://github.com/<your-username>/mozhi.git
+python -m pip install git+https://github.com/shri6426/mozhi.git
 python -m mozhi
 ```
 
