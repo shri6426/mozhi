@@ -86,7 +86,7 @@ jobs:
             dist/MOZHI-*-windows-x64-setup.exe
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mozhi-windows-x64
           path: |
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mozhi-windows-x64
           path: dist
