@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, Slot, Signal, QRectF, QPointF
+from PySide6.QtCore import Qt, QTimer, Slot, Signal, QRectF, QPointF, QEvent
 from PySide6.QtGui import QColor, QPainter, QFont, QPen, QBrush
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget,
@@ -36,14 +36,56 @@ from ...storage import (
     DictationRepository,
     DictionaryRepository,
     enforce_retention,
+    save_with_retention,
+    delete_all as delete_all_history,
 )
-from ..flow_bar import FlowBar
+from ..flow_bar import FlowBar, WORK_LABELS, SIZE_PRESETS, dimensions_for
 from ..icons import make_nav_icon
 from ..tray import TrayIcon
 from ..theme import (
     THEMES, ACCENTS, DEFAULT_THEME_ID, DEFAULT_ACCENT_ID,
     resolve_theme, apply_palette, build_stylesheet, ActiveTheme, FONT_FAMILY,
 )
+
+
+_DEFAULT_DICTATE_SUB = (
+    "Hold your shortcut and speak — the tiny Flow Bar pops open while you talk."
+)
+_WORK_SUBS = {
+    "processing": "Transcribing locally — press Esc to cancel.",
+    "transcribing": "Transcribing locally — press Esc to cancel.",
+    "editing": "Applying punctuation, cleanup, and writing style — press Esc to cancel.",
+    "inserting": "Sending the finished text to your focused app.",
+}
+
+
+def _format_history_time(value: str) -> str:
+    """Render SQLite's UTC timestamp as a compact local time label."""
+    from datetime import datetime, timezone
+
+    raw = (value or "").strip()
+    if not raw:
+        return "—"
+    try:
+        parsed = datetime.strptime(raw.split(".")[0], "%Y-%m-%d %H:%M:%S")
+        local = parsed.replace(tzinfo=timezone.utc).astimezone()
+    except Exception:
+        return raw
+    now = datetime.now().astimezone()
+    if local.date() == now.date():
+        return f"Today {local:%H:%M}"
+    if local.year == now.year:
+        return f"{local:%b} {local.day}, {local:%H:%M}"
+    return f"{local:%Y-%m-%d %H:%M}"
+
+
+def _format_history_method(value: str) -> str:
+    head, _, style_id = (value or "").partition(":")
+    labels = {"rules": "Rules", "style": "Style", "llm": "LLM", "raw": "Raw"}
+    head_label = labels.get(head.lower(), head.replace("_", " ").title())
+    if style_id:
+        return f"{head_label} · {get_style(style_id).label}"
+    return head_label or "—"
 
 
 def _open_folder(path) -> None:
@@ -112,6 +154,7 @@ class VoiceOrb(QWidget):
         super().__init__(parent)
         self.setFixedSize(84, 84)
         self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Click to start listening — click again to stop")
         self._state = "idle"
         self._level = 0.0
         self._phase = 0.0
@@ -127,6 +170,14 @@ class VoiceOrb(QWidget):
         self._phase = phase
         self.update()
 
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
             self.clicked.emit()
@@ -139,7 +190,7 @@ class VoiceOrb(QWidget):
         accent = QColor(self._theme.accent.hex)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         recording = self._state == "recording"
-        working = self._state in ("processing", "transcribing", "editing", "inserting")
+        working = self._state in ("arming", "processing", "transcribing", "editing", "inserting")
 
         if recording:
             boosted = min(1.0, math.sqrt(max(self._level, 0.0) * 14.0))
@@ -167,8 +218,8 @@ class VoiceOrb(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(accent)
             p.drawEllipse(QPointF(cx, cy), 22.0, 22.0)
-            # Stop square
-            p.setBrush(QColor("#ffffff"))
+            # Stop square (uses the theme's high-contrast on-accent ink)
+            p.setBrush(QColor(self._theme.on_accent))
             p.drawRoundedRect(QRectF(cx - 5.5, cy - 5.5, 11.0, 11.0), 2.5, 2.5)
         elif working:
             p.setPen(QPen(QColor(t.border_strong), 1.6))
@@ -195,6 +246,12 @@ class VoiceOrb(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(accent)
             p.drawEllipse(QPointF(cx, cy), 6.0, 6.0)
+            if self.underMouse():
+                hover = QColor(accent)
+                hover.setAlpha(130)
+                p.setPen(QPen(hover, 1.4))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), 31.0, 31.0)
         p.end()
 
 
@@ -211,6 +268,14 @@ class SwatchDot(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tooltip)
 
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -219,6 +284,12 @@ class SwatchDot(QPushButton):
             p.setPen(QPen(QColor(self._hex), 2.0))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(cx, cy), self._size / 2.0 + 1.8, self._size / 2.0 + 1.8)
+        elif self.underMouse():
+            ring = QColor(self._hex)
+            ring.setAlpha(150)
+            p.setPen(QPen(ring, 1.3))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), self._size / 2.0 + 1.4, self._size / 2.0 + 1.4)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(self._hex))
         r = self._size / 2.0 - (1.8 if self.isChecked() else 0.5)
@@ -238,6 +309,15 @@ class ThemeTile(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(86)
         self.setMinimumWidth(132)
+        self.setToolTip(f"{self._pal.name} — {self._pal.description}")
+
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
 
     def set_accent(self, hex_color: str) -> None:
         self._accent = hex_color
@@ -249,7 +329,13 @@ class ThemeTile(QPushButton):
         t = self._pal
         accent = QColor(self._accent)
         rect = QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0)
-        border = accent if self.isChecked() else QColor(t.border_strong)
+        if self.isChecked():
+            border = accent
+        elif self.underMouse():
+            border = QColor(accent)
+            border.setAlpha(160)
+        else:
+            border = QColor(t.border_strong)
         p.setBrush(QColor(t.bg))
         p.setPen(QPen(border, 2.0 if self.isChecked() else 1.0))
         p.drawRoundedRect(rect, 11, 11)
@@ -323,8 +409,7 @@ class FlowBarPreview(QWidget):
         p.setPen(QPen(QColor(t.border), 1.0))
         p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 12, 12)
 
-        size_map = {"tiny": (114, 28, 9), "small": (128, 32, 10), "medium": (146, 36, 10)}
-        lw, lh, fpt = size_map.get(self._size_mode, size_map["small"])
+        _ah, _lw, _ww, _dw, fpt = SIZE_PRESETS.get(self._size_mode, SIZE_PRESETS["small"])
         cx, cy = self.width() / 2.0, self.height() / 2.0
 
         if self._state == "idle":
@@ -335,8 +420,10 @@ class FlowBarPreview(QWidget):
                 p.drawText(self.rect(), Qt.AlignCenter, "Hidden when idle — pops up when you press your shortcut")
                 p.end()
                 return
-            pw, ph = (20, 20) if self._idle_mode == "dot" else (46, 8)
+            pw, ph = dimensions_for(self._size_mode, "idle", idle_mode=self._idle_mode)
             r = QRectF(cx - pw / 2.0, cy - ph / 2.0, pw, ph)
+            # The real Flow Bar idle capsule is always a dark frosted pill, even on
+            # Parchment/Midnight, so the preview intentionally uses the same colors.
             p.setBrush(QColor(24, 24, 28, 225))
             p.setPen(QPen(QColor(255, 255, 255, 60), 1.0))
             p.drawRoundedRect(r, ph / 2.0, ph / 2.0)
@@ -345,9 +432,11 @@ class FlowBarPreview(QWidget):
             if self._idle_mode == "dot":
                 p.drawEllipse(QPointF(cx, cy), 3.0, 3.0)
             else:
-                p.drawEllipse(QPointF(r.x() + 7.0, cy), 1.8, 1.8)
+                p.drawEllipse(QPointF(cx, cy), 1.8, 1.8)
         elif self._state == "recording":
-            pw = lw + (28 if self._show_tag else 0)
+            pw, lh = dimensions_for(
+                self._size_mode, "recording", show_tag=self._show_tag
+            )
             r = QRectF(cx - pw / 2.0, cy - lh / 2.0, pw, lh)
             glow = QColor(accent); glow.setAlpha(55)
             p.setPen(Qt.NoPen); p.setBrush(glow)
@@ -374,10 +463,11 @@ class FlowBarPreview(QWidget):
                 p.setFont(tf); p.setPen(accent)
                 p.drawText(tb, Qt.AlignCenter, get_style(self._style_id).short_label[:1])
         elif self._state == "thinking":
-            r = QRectF(cx - 66, cy - 16, 132, 32)
+            pw, lh = dimensions_for(self._size_mode, "processing")
+            r = QRectF(cx - pw / 2.0, cy - lh / 2.0, pw, lh)
             p.setBrush(QColor(12, 12, 15, 246))
             p.setPen(QPen(QColor(255, 255, 255, 42), 1.0))
-            p.drawRoundedRect(r, 16, 16)
+            p.drawRoundedRect(r, lh / 2.0, lh / 2.0)
             ix = r.x() + 14.0
             p.setPen(Qt.NoPen)
             for i in range(3):
@@ -385,20 +475,21 @@ class FlowBarPreview(QWidget):
                 p.setBrush(c)
                 p.drawEllipse(QPointF(ix, cy), 2.5, 2.5)
                 ix += 8.0
-            f = QFont(FONT_FAMILY, 10); f.setWeight(QFont.Medium)
+            f = QFont(FONT_FAMILY, fpt); f.setWeight(QFont.Medium)
             p.setFont(f); p.setPen(QColor("#a1a1aa"))
-            p.drawText(QRectF(ix + 5, r.y(), 80, 32), Qt.AlignVCenter | Qt.AlignLeft, "Thinking…")
+            p.drawText(QRectF(ix + 5, r.y(), pw - 42, lh), Qt.AlignVCenter | Qt.AlignLeft, WORK_LABELS["processing"])
         else:
-            r = QRectF(cx - 54, cy - 15, 108, 30)
+            pw, lh = dimensions_for(self._size_mode, "done")
+            r = QRectF(cx - pw / 2.0, cy - lh / 2.0, pw, lh)
             p.setBrush(QColor(12, 12, 15, 246))
             p.setPen(QPen(QColor(t.success), 1.2))
-            p.drawRoundedRect(r, 15, 15)
+            p.drawRoundedRect(r, lh / 2.0, lh / 2.0)
             p.setPen(QPen(QColor(t.success), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.drawLine(QPointF(r.x() + 15, cy), QPointF(r.x() + 18.5, cy + 3.5))
             p.drawLine(QPointF(r.x() + 18.5, cy + 3.5), QPointF(r.x() + 24.5, cy - 3.5))
-            f = QFont(FONT_FAMILY, 10); f.setWeight(QFont.DemiBold)
+            f = QFont(FONT_FAMILY, fpt); f.setWeight(QFont.DemiBold)
             p.setFont(f); p.setPen(QColor("#f6f5f2"))
-            p.drawText(QRectF(r.x() + 30, r.y(), 70, 30), Qt.AlignVCenter | Qt.AlignLeft, "Inserted")
+            p.drawText(QRectF(r.x() + 30, r.y(), pw - 34, lh), Qt.AlignVCenter | Qt.AlignLeft, "Inserted")
         p.end()
 
 
@@ -447,7 +538,7 @@ class HubWindow(QMainWindow):
         self._accent_id = self.settings.get("accent", DEFAULT_ACCENT_ID)
         self._active_theme = resolve_theme(self._theme_id, self._accent_id)
 
-        self.setWindowTitle("MOZHI")
+        self.setWindowTitle("MOZHI — Local Voice Studio")
         self.resize(1060, 700)
         self.setMinimumSize(880, 590)
 
@@ -460,6 +551,7 @@ class HubWindow(QMainWindow):
         self._orb_phase: float = 0.0
         self._cur_state = "idle"
         self._history_records: list = []
+        self._empty_overlays: list[tuple[QTableWidget, QLabel]] = []
         self._style_buttons: dict[str, QPushButton] = {}
         self._nav_buttons: list[tuple[str, QPushButton]] = []
         self._rail_swatches: dict[str, SwatchDot] = {}
@@ -574,9 +666,14 @@ class HubWindow(QMainWindow):
         self._accent_id = accent_id
         self._active_theme = resolve_theme(theme_id, accent_id)
         apply_palette(self.app, theme_id, accent_id)
-        self.setStyleSheet(build_stylesheet(theme_id, accent_id))
+        qss = build_stylesheet(theme_id, accent_id)
+        # App-level QSS themes top-level popups too (tray menu, message boxes).
+        self.app.setStyleSheet(qss)
+        self.setStyleSheet(qss)
 
         self._brand_mark.set_accent(self._active_theme.accent.hex)
+        if hasattr(self, "_about_mark"):
+            self._about_mark.set_accent(self._active_theme.accent.hex)
         self._orb.set_theme(self._active_theme)
         for tid, tile in self._theme_tiles.items():
             tile.setChecked(tid == theme_id)
@@ -600,14 +697,14 @@ class HubWindow(QMainWindow):
         t = self._active_theme.palette
         a = self._active_theme.accent.hex
         for icon_name, btn in self._nav_buttons:
-            col = a if btn.isChecked() else t.muted
+            col = a if btn.isChecked() else t.ink_soft
             btn.setIcon(make_nav_icon(icon_name, col, 17))
 
     def _refresh_status_dot(self) -> None:
         t = self._active_theme.palette
         a = self._active_theme.accent.hex
         colors = {
-            "idle": t.success,
+            "idle": t.muted,
             "recording": a,
             "arming": a,
             "processing": t.warn,
@@ -637,7 +734,11 @@ class HubWindow(QMainWindow):
         col = QVBoxLayout()
         col.setSpacing(0)
         name = QLabel("MOZHI")
-        name.setStyleSheet("font-size: 15px; font-weight: 800; letter-spacing: 1.5px;")
+        wordmark_font = QFont(FONT_FAMILY)
+        wordmark_font.setPixelSize(15)
+        wordmark_font.setWeight(QFont.ExtraBold)
+        wordmark_font.setLetterSpacing(QFont.AbsoluteSpacing, 1.8)
+        name.setFont(wordmark_font)
         sub = QLabel("LOCAL VOICE")
         sub.setObjectName("Eyebrow")
         col.addWidget(name)
@@ -659,7 +760,7 @@ class HubWindow(QMainWindow):
             ("about", "About", self.PAGE_ABOUT),
         )
         for icon_name, label, idx in nav_spec:
-            btn = QPushButton(f"  {label}")
+            btn = QPushButton(label)
             btn.setObjectName("NavBtn")
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
@@ -712,6 +813,52 @@ class HubWindow(QMainWindow):
         lay.addWidget(self._rail_model)
         return rail
 
+    # ------------------------------------------------------------------ page chrome
+    def _page_header(self, title: str, subtitle: str | None = None) -> QHBoxLayout:
+        """Consistent page title + subtitle lockup used by every top-level page."""
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 4)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        t = QLabel(title)
+        t.setObjectName("DisplayTitle")
+        col.addWidget(t)
+        if subtitle:
+            st = QLabel(subtitle)
+            st.setObjectName("PageSubtitle")
+            st.setWordWrap(True)
+            col.addWidget(st)
+        hdr.addLayout(col, 1)
+        return hdr
+
+    def _make_empty_state(self, table: QTableWidget, text: str) -> QLabel:
+        label = QLabel(text, table.viewport())
+        label.setObjectName("EmptyState")
+        label.setAlignment(Qt.AlignCenter)
+        label.setWordWrap(True)
+        label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        label.hide()
+        table.viewport().installEventFilter(self)
+        self._empty_overlays.append((table, label))
+        return label
+
+    @staticmethod
+    def _set_empty_state(table: QTableWidget, label: QLabel, text: str, show: bool) -> None:
+        label.setText(text)
+        if show:
+            label.setGeometry(table.viewport().rect())
+            label.raise_()
+            label.show()
+        else:
+            label.hide()
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Resize:
+            for table, label in getattr(self, "_empty_overlays", []):
+                if obj is table.viewport():
+                    label.setGeometry(table.viewport().rect())
+        return super().eventFilter(obj, event)
+
     # ------------------------------------------------------------------ page: Dictate
     def _build_dictate_page(self) -> QWidget:
         page = QWidget()
@@ -723,7 +870,7 @@ class HubWindow(QMainWindow):
         hdr = QHBoxLayout()
         title_col = QVBoxLayout()
         title_col.setSpacing(4)
-        t = QLabel("Studio")
+        t = QLabel("Dictate")
         t.setObjectName("DisplayTitle")
         self._telemetry_line = QLabel("0 dictations · 0 words · base.en")
         self._telemetry_line.setObjectName("MonoMeta")
@@ -748,8 +895,8 @@ class HubWindow(QMainWindow):
         info_col = QVBoxLayout()
         info_col.setSpacing(6)
         self._dictate_status = QLabel("Ready to listen")
-        self._dictate_status.setStyleSheet("font-size: 20px; font-weight: 700; letter-spacing: -0.2px;")
-        self._dictate_sub = QLabel("Hold your shortcut and speak — the tiny bottom pill pops open while you talk.")
+        self._dictate_status.setStyleSheet("font-size: 20px; font-weight: 700;")
+        self._dictate_sub = QLabel(_DEFAULT_DICTATE_SUB)
         self._dictate_sub.setObjectName("Muted")
         self._dictate_sub.setWordWrap(True)
         info_col.addWidget(self._dictate_status)
@@ -862,6 +1009,11 @@ class HubWindow(QMainWindow):
         btn_insert = QPushButton("Insert")
         btn_insert.setObjectName("Primary")
         btn_insert.clicked.connect(self._reinsert_final)
+        btn_copy.setEnabled(False)
+        btn_insert.setEnabled(False)
+        self._btn_dictate_copy = btn_copy
+        self._btn_dictate_insert = btn_insert
+        self._dictate_final.textChanged.connect(self._update_dictate_actions)
         rb.addWidget(btn_clear)
         rb.addStretch()
         rb.addWidget(btn_copy)
@@ -889,13 +1041,10 @@ class HubWindow(QMainWindow):
         lay.setContentsMargins(34, 26, 34, 28)
         lay.setSpacing(16)
 
-        t = QLabel("Customize")
-        t.setObjectName("DisplayTitle")
-        st = QLabel("Personalize MOZHI's theme, accent color, tiny floating indicator, and shortcuts. Changes apply live.")
-        st.setObjectName("PageSubtitle")
-        st.setWordWrap(True)
-        lay.addWidget(t)
-        lay.addWidget(st)
+        lay.addLayout(self._page_header(
+            "Customize",
+            "Personalize MOZHI's theme, accent color, tiny floating indicator, and shortcuts. Changes apply live.",
+        ))
 
         # ---- Theme & Accent
         th_card, thl = self._panel("THEME & ACCENT")
@@ -937,10 +1086,16 @@ class HubWindow(QMainWindow):
         pv_lbl = QLabel("Preview state:")
         pv_lbl.setObjectName("Muted")
         prev_btns.addWidget(pv_lbl)
-        for label, st_key in (("Idle", "idle"), ("Listening", "recording"), ("Thinking", "thinking"), ("Inserted", "done")):
+        pv_grp = QButtonGroup(self)
+        pv_grp.setExclusive(True)
+        for label, st_key in (("Idle", "idle"), ("Listening", "recording"), ("Transcribing", "thinking"), ("Inserted", "done")):
             b = QPushButton(label)
             b.setObjectName("SegBtn")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(st_key == "recording")
             b.clicked.connect(lambda _c, sk=st_key: self._fb_preview.configure(state=sk))
+            pv_grp.addButton(b)
             prev_btns.addWidget(b)
         prev_btns.addStretch()
         fbl.addLayout(prev_btns)
@@ -1125,12 +1280,7 @@ class HubWindow(QMainWindow):
         lay.setContentsMargins(34, 26, 34, 22)
         lay.setSpacing(12)
 
-        hdr = QHBoxLayout()
-        col = QVBoxLayout(); col.setSpacing(2)
-        t = QLabel("History"); t.setObjectName("DisplayTitle")
-        st = QLabel("Search, inspect, copy, or re-insert past dictations."); st.setObjectName("PageSubtitle")
-        col.addWidget(t); col.addWidget(st)
-        hdr.addLayout(col, 1)
+        hdr = self._page_header("History", "Search, inspect, copy, or re-insert past dictations.")
         self._btn_clear_history = QPushButton("Clear All")
         self._btn_clear_history.setObjectName("Danger")
         self._btn_clear_history.clicked.connect(self._clear_history)
@@ -1165,6 +1315,10 @@ class HubWindow(QMainWindow):
         self._history_table.verticalHeader().setVisible(False)
         self._history_table.verticalHeader().setDefaultSectionSize(38)
         self._history_table.itemSelectionChanged.connect(self._on_history_selected)
+        self._history_empty = self._make_empty_state(
+            self._history_table,
+            "No dictations yet.\nHold your shortcut and speak — your local history will appear here.",
+        )
         lay.addWidget(self._history_table, 2)
 
         detail, dl = self._panel("SELECTED ENTRY")
@@ -1201,9 +1355,10 @@ class HubWindow(QMainWindow):
         lay.setContentsMargins(34, 26, 34, 22)
         lay.setSpacing(14)
 
-        t = QLabel("Dictionary"); t.setObjectName("DisplayTitle")
-        st = QLabel("Bias Whisper toward your vocabulary and define automatic text replacements."); st.setObjectName("PageSubtitle")
-        lay.addWidget(t); lay.addWidget(st)
+        lay.addLayout(self._page_header(
+            "Dictionary",
+            "Bias Whisper toward your vocabulary and define automatic text replacements.",
+        ))
 
         vc, vl = self._panel("CUSTOM VOCABULARY (HOTWORDS)")
         vd = QLabel("One word or phrase per line — boosts accuracy for names, brands, and technical terms.")
@@ -1242,6 +1397,10 @@ class HubWindow(QMainWindow):
         self._rep_table.verticalHeader().setVisible(False)
         self._rep_table.verticalHeader().setDefaultSectionSize(42)
         self._rep_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._rep_empty = self._make_empty_state(
+            self._rep_table,
+            "No replacements yet.\nAdd a heard phrase and its output above.",
+        )
         rl.addWidget(self._rep_table, 1)
         lay.addWidget(rc, 1)
         return page
@@ -1253,12 +1412,10 @@ class HubWindow(QMainWindow):
         lay.setContentsMargins(34, 26, 34, 22)
         lay.setSpacing(12)
 
-        hdr = QHBoxLayout()
-        col = QVBoxLayout(); col.setSpacing(2)
-        t = QLabel("Models"); t.setObjectName("DisplayTitle")
-        st = QLabel("Local Faster-Whisper engines — download once, run offline forever."); st.setObjectName("PageSubtitle")
-        col.addWidget(t); col.addWidget(st)
-        hdr.addLayout(col, 1)
+        hdr = self._page_header(
+            "Models",
+            "Local Faster-Whisper engines — download once, run offline forever.",
+        )
         self._models_backend_badge = QLabel("CPU int8")
         self._models_backend_badge.setObjectName("PillOk")
         self._models_backend_badge.setFixedHeight(26)
@@ -1312,9 +1469,10 @@ class HubWindow(QMainWindow):
         lay.setContentsMargins(34, 26, 34, 28)
         lay.setSpacing(14)
 
-        t = QLabel("Settings"); t.setObjectName("DisplayTitle")
-        st = QLabel("Speech engine, cleanup rules, writing styles, microphone calibration, and privacy."); st.setObjectName("PageSubtitle")
-        lay.addWidget(t); lay.addWidget(st)
+        lay.addLayout(self._page_header(
+            "Settings",
+            "Speech engine, cleanup rules, writing styles, microphone calibration, and privacy.",
+        ))
 
         # Speech recognition
         asr, al = self._panel("SPEECH RECOGNITION")
@@ -1454,23 +1612,75 @@ class HubWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(34, 26, 34, 22)
         lay.setSpacing(14)
+        lay.addLayout(self._page_header("About"))
 
-        t = QLabel("About"); t.setObjectName("DisplayTitle")
-        st = QLabel("Offline-first, privacy-first voice dictation for Windows."); st.setObjectName("PageSubtitle")
-        lay.addWidget(t); lay.addWidget(st)
+        # Brand hero
+        hero = QFrame()
+        hero.setObjectName("Panel")
+        hl = QHBoxLayout(hero)
+        hl.setContentsMargins(24, 22, 24, 22)
+        hl.setSpacing(18)
+        self._about_mark = BrandMark(58)
+        hl.addWidget(self._about_mark, alignment=Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(7)
+        eyebrow = QLabel(f"MOZHI {__version__}  ·  MIT LICENSE")
+        eyebrow.setObjectName("Eyebrow")
+        headline = QLabel("Private voice, locally yours.")
+        headline.setStyleSheet("font-size: 22px; font-weight: 700;")
+        blurb = QLabel(
+            "Hold a shortcut, speak, release — clean, formatted text appears in the app "
+            "you are already using. No account, no cloud, no telemetry; your audio and "
+            "transcripts stay on this PC."
+        )
+        blurb.setObjectName("PageSubtitle")
+        blurb.setWordWrap(True)
+        col.addWidget(eyebrow)
+        col.addWidget(headline)
+        col.addWidget(blurb)
+        pills = QHBoxLayout()
+        pills.setSpacing(8)
+        for text in ("LOCAL WHISPER", "DETERMINISTIC EDITING", "ZERO TELEMETRY"):
+            pill = QLabel(text)
+            pill.setObjectName("Pill")
+            pills.addWidget(pill)
+        pills.addStretch()
+        col.addSpacing(4)
+        col.addLayout(pills)
+        hl.addLayout(col, 1)
+        lay.addWidget(hero)
 
-        card, cl = self._panel("ARCHITECTURE & PRIVACY")
+        # Two-column story
+        cards = QHBoxLayout()
+        cards.setSpacing(14)
+
+        how, how_l = self._panel("HOW IT WORKS")
+        for step in (
+            "1   Hold your shortcut and speak naturally.",
+            "2   Faster-Whisper transcribes locally with Silero VAD.",
+            "3   Deterministic rules apply punctuation, cleanup, and your writing style.",
+            "4   MOZHI pastes into the app that was focused when you started.",
+        ):
+            lbl = QLabel(step)
+            lbl.setWordWrap(True)
+            how_l.addWidget(lbl)
+        how_l.addStretch()
+        cards.addWidget(how, 1)
+
+        priv, priv_l = self._panel("PRIVACY BY DESIGN")
         for line in (
-            "•  Zero cloud, zero account, zero telemetry — audio never leaves your PC.",
-            "•  Audio normalization, Silero VAD, Faster-Whisper, and style rewriting run locally.",
-            "•  Editing is deterministic and offline — MOZHI makes no LLM calls (no Ollama or other local/remote text-generation model).",
-            "•  Diagnostic logs never record transcript text, clipboard contents, or window titles.",
-            "•  Blocks native password controls and elevated windows automatically (web/Electron password boxes are not reliably detectable).",
+            "•  No account, no cloud, no analytics, no telemetry.",
+            "•  Audio is processed in memory and never uploaded.",
+            "•  Editing uses deterministic rules — no LLM or text-generation model is bundled or called.",
+            "•  Logs never record transcript text, clipboard contents, or window titles.",
+            "•  Native Windows password controls and elevated targets are blocked; web/Electron password boxes are not reliably detectable.",
         ):
             lbl = QLabel(line)
             lbl.setWordWrap(True)
-            cl.addWidget(lbl)
-        lay.addWidget(card)
+            priv_l.addWidget(lbl)
+        priv_l.addStretch()
+        cards.addWidget(priv, 1)
+        lay.addLayout(cards)
 
         sc, sl = self._panel("STACK & LICENSE")
         s_lbl = QLabel(
@@ -1516,12 +1726,28 @@ class HubWindow(QMainWindow):
     def _save(self, key: str, value: str) -> None:
         self.settings[key] = value
         self._save_setting(key, value)
+        if key == "retention":
+            # Apply a stricter retention policy immediately, not only after the
+            # next dictation. "never" also wipes any existing stored history.
+            try:
+                self._with_conn(lambda c: enforce_retention(value, c))
+            except Exception:
+                pass
+            self._refresh_history()
+            self._refresh_stats()
         if key in ("model", "device", "style"):
             self._refresh_stats()
 
     def _update_word_counts(self) -> None:
         n = len(self._dictate_raw.toPlainText().split())
         self._raw_words_lbl.setText(f"{n} word{'s' if n != 1 else ''}")
+
+    def _update_dictate_actions(self) -> None:
+        if not hasattr(self, "_btn_dictate_copy"):
+            return
+        has_text = bool(self._dictate_final.toPlainText().strip())
+        self._btn_dictate_copy.setEnabled(has_text)
+        self._btn_dictate_insert.setEnabled(has_text)
 
     def _load_sample_text(self) -> None:
         self._dictate_raw.setPlainText(
@@ -1549,6 +1775,8 @@ class HubWindow(QMainWindow):
         self._dictate_raw.clear()
         self._dictate_final.clear()
         self._final_meta_badge.setText("ready")
+        self._dictate_status.setText("Ready to listen")
+        self._dictate_sub.setText(_DEFAULT_DICTATE_SUB)
 
     # ------------------------------------------------------------------ style actions
     def _select_style(self, style_id: str) -> None:
@@ -1595,6 +1823,12 @@ class HubWindow(QMainWindow):
             self._rep_table.setCellWidget(i, 2, self._wrap_cell_btn(btn))
         if self.orchestrator is not None and hasattr(self.orchestrator, "editor"):
             self.orchestrator.editor.replacements = {e.word: e.replacement for e in rep_entries if e.replacement}
+        self._set_empty_state(
+            self._rep_table,
+            self._rep_empty,
+            "No replacements yet.\nAdd a heard phrase and its output above.",
+            not rep_entries,
+        )
 
     def _add_replacement(self) -> None:
         src = self._rep_src.text().strip()
@@ -1748,8 +1982,19 @@ class HubWindow(QMainWindow):
         if ok:
             if self._pending_use == model_id:
                 self._pending_use = None
-                self._save("model", model_id)
-                self._model_note.setText(f"{model_id} downloaded and active — ready offline.")
+                busy = (
+                    self.orchestrator is not None
+                    and self.orchestrator.session.state != SessionState.IDLE
+                )
+                if busy:
+                    # A dictation started while the download ran. Do not claim
+                    # the model is active: the settings switch would be refused.
+                    self._model_note.setText(
+                        f"{model_id} downloaded. Stop dictation, then press Use to activate."
+                    )
+                else:
+                    self._save("model", model_id)
+                    self._model_note.setText(f"{model_id} downloaded and active - ready offline.")
             else:
                 self._model_note.setText(f"{model_id} downloaded. Press Use to switch.")
         else:
@@ -1795,9 +2040,9 @@ class HubWindow(QMainWindow):
             "idle": "Ready to listen",
             "arming": "Starting…",
             "recording": "Listening…",
-            "processing": "Thinking…",
-            "transcribing": "Thinking…",
-            "editing": "Polishing…",
+            "processing": "Transcribing…",
+            "transcribing": "Transcribing…",
+            "editing": "Cleaning up…",
             "inserting": "Inserting…",
             "no_speech": "No speech heard",
             "error": "Something went wrong",
@@ -1806,15 +2051,23 @@ class HubWindow(QMainWindow):
             "idle": "Ready",
             "arming": "Starting",
             "recording": "Listening",
-            "processing": "Thinking",
-            "transcribing": "Thinking",
-            "editing": "Polishing",
+            "processing": "Transcribing",
+            "transcribing": "Transcribing",
+            "editing": "Cleaning up",
             "inserting": "Inserting",
             "no_speech": "Quiet",
             "error": "Error",
         }
         self._dictate_status.setText(label_map.get(status, str(status)))
         self._rail_state.setText(rail_map.get(status, str(status)))
+        if status == "arming":
+            self._dictate_sub.setText("Opening the microphone…")
+        elif status == "recording":
+            self._dictate_sub.setText("Speak naturally — release to insert, or press Esc to cancel.")
+        elif status in _WORK_SUBS:
+            self._dictate_sub.setText(_WORK_SUBS[status])
+        elif status == "idle":
+            self._dictate_sub.setText(_DEFAULT_DICTATE_SUB)
         self._refresh_status_dot()
 
         recording = status == "recording"
@@ -1876,15 +2129,18 @@ class HubWindow(QMainWindow):
         self._pending_insert_error = None
 
         stored_method = f"{method}:{style_id}" if style_id and ":" not in method else method
+        retention = self.settings.get("retention", "store")
         try:
             def _save_hist(c):
-                DictationRepository(c).save(
+                # save_with_retention never writes transcript text when the
+                # policy is "never", and scrubs WAL pages after deletions.
+                save_with_retention(
+                    c, DictationRepository(c), retention,
                     raw, final, stored_method,
                     int(latency) if latency is not None else None,
                     audio_s,
                     "inserted" if inserted else ("copied" if auto_copied else "available"),
                 )
-                enforce_retention(self.settings.get("retention", "store"), c)
             self._with_conn(_save_hist)
         except Exception as exc:  # noqa: BLE001
             self.bus.publish(Event("log", f"history_save_failed: {type(exc).__name__}"))
@@ -1901,7 +2157,10 @@ class HubWindow(QMainWindow):
     @Slot(object)
     def _on_error(self, payload: dict) -> None:
         message = payload.get("message", "An error occurred")
-        self._dictate_status.setText(f"Error: {message}")
+        self._dictate_status.setText("Couldn't finish")
+        self._dictate_sub.setText(str(message))
+        self._rail_state.setText("Error")
+        self._refresh_status_dot()
         if self._flow_bar is not None:
             self._flow_bar.set_state("error")
         if self._tray is not None:
@@ -1971,13 +2230,27 @@ class HubWindow(QMainWindow):
         self._history_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             words = len((r.final_text or "").split())
-            self._history_table.setItem(i, 0, QTableWidgetItem(r.created_at))
-            self._history_table.setItem(i, 1, QTableWidgetItem(r.method))
+            time_item = QTableWidgetItem(_format_history_time(r.created_at))
+            time_item.setToolTip(r.created_at)
+            self._history_table.setItem(i, 0, time_item)
+            self._history_table.setItem(i, 1, QTableWidgetItem(_format_history_method(r.method)))
             self._history_table.setItem(i, 2, QTableWidgetItem(str(words)))
             self._history_table.setItem(i, 3, QTableWidgetItem(f"{r.latency_ms}ms" if r.latency_ms is not None else "—"))
             self._history_table.setItem(i, 4, QTableWidgetItem(f"{r.audio_s:.1f}s" if r.audio_s else "—"))
             self._history_table.setItem(i, 5, QTableWidgetItem(r.final_text.replace("\n", " ")))
         self._on_history_selected()
+        if rows:
+            empty_msg = ""
+        elif query:
+            empty_msg = f'No dictations match "{query}".\nTry a different search term.'
+        else:
+            empty_msg = (
+                "No dictations yet.\nHold your shortcut and speak — your local history will appear here."
+            )
+        self._set_empty_state(
+            self._history_table, self._history_empty, empty_msg, not rows
+        )
+        self._btn_clear_history.setEnabled(bool(rows))
 
     def _selected_history_record(self):
         row = self._history_table.currentRow()
@@ -2033,7 +2306,7 @@ class HubWindow(QMainWindow):
         if reply != QMessageBox.Yes:
             return
         try:
-            self._with_conn(lambda c: DictationRepository(c).delete_all())
+            self._with_conn(lambda c: delete_all_history(c))
         except Exception:
             pass
         self._refresh_history()

@@ -20,7 +20,8 @@ bug reports, documentation fixes, tests, UI polish, and focused features.
 
 ## Development setup
 
-Requirements: Windows 10/11 and Python 3.10+ (tested on Python 3.14).
+Requirements: Windows 10/11 and Python 3.10+ (developed on Python 3.14; CI runs Python 3.12
+and 3.14).
 
 ```powershell
 python -m venv .venv
@@ -36,7 +37,9 @@ Tests do not require a microphone, model download, or network access.
 ## Running tests
 
 ```powershell
+python -m compileall -q mozhi packaging tests tools
 python tests/test_core.py
+python -m mozhi --self-test
 ```
 
 You can also run the test functions with pytest:
@@ -47,10 +50,17 @@ pytest tests/test_core.py
 
 Please add or update a test in `tests/test_core.py` whenever you fix a bug or
 change behavior in the rules engine, state machine, hotkeys, insertion logic,
-storage layer, CLI/packaging helpers, or diagnostics.
+storage layer, CLI/packaging helpers, session-lock handling, or diagnostics.
+Tests must not require a microphone, network access, real clipboard contents, or
+personal files.
 
-To check a local frozen build or Windows installer, see the build section in
-`README.md` and run `MOZHI.exe --self-test`.
+To regenerate README screenshots after a UI change, run
+`python tools/capture_screenshots.py`. It renders synthetic demo data off-screen
+with injected device names and never touches the microphone, clipboard, hotkeys,
+network, or `%LOCALAPPDATA%\MOZHI`.
+
+To check a local frozen build or Windows installer, see
+[`docs/RELEASING.md`](docs/RELEASING.md) and run `MOZHI.exe --self-test`.
 
 ## Where things live
 
@@ -66,7 +76,9 @@ To check a local frozen build or Windows installer, see the build section in
 | Win32 bindings, paths, diagnostics | `mozhi/platform/` |
 | SQLite schema, repositories, retention | `mozhi/storage/` |
 | Hub, onboarding, Flow Bar, tray, theme | `mozhi/ui/` |
-| PyInstaller/Inno Setup packaging and release build script | `packaging/` |
+| PyInstaller/Inno Setup packaging, license collection, brand assets | `packaging/` |
+| Privacy, architecture, FAQ, release docs, screenshots | `docs/` |
+| Synthetic screenshot generator | `tools/capture_screenshots.py` |
 | Tests | `tests/test_core.py` |
 
 ## Coding guidelines
@@ -81,8 +93,13 @@ To check a local frozen build or Windows installer, see the build section in
 - Do not add Ollama, LLM, or local text-generation integrations; editing must
   remain deterministic and offline.
 - Avoid adding dependencies unless they are necessary, maintained, and
-  license-compatible with MIT distribution. Update `THIRD_PARTY_NOTICES.md`
-  when adding a dependency or bundled asset.
+  license-compatible with MIT distribution. When adding or updating a
+  dependency, run `python packaging/collect_licenses.py` to refresh
+  `packaging/licenses/`, and update `THIRD_PARTY_NOTICES.md` (including any
+  vendored license file needed under `packaging/licenses/extra/`).
+- Keep branding and docs assets reproducible with `packaging/make_brand_assets.py`
+  and `tools/capture_screenshots.py`; do not commit real user screenshots,
+  device names, transcripts, or logs.
 - Keep UI text neutral and free of personal information.
 
 ## Submitting a pull request
@@ -91,11 +108,14 @@ To check a local frozen build or Windows installer, see the build section in
    be discussed.
 2. Keep pull requests focused; separate refactors from behavior changes when
    possible.
-3. Update `README.md` and `CHANGELOG.md` when user-facing behavior or setup
-   changes.
-4. Confirm `python tests/test_core.py` passes and describe any manual testing
-   (especially for hotkeys, microphone capture, or text insertion).
+3. Update `README.md`, relevant `docs/`, and `CHANGELOG.md` when user-facing
+   behavior or setup changes.
+4. Confirm `python tests/test_core.py` and `python -m mozhi --self-test` pass,
+   and describe any manual testing (especially for hotkeys, microphone capture,
+   text insertion, or packaging).
 5. Complete the pull-request checklist.
+
+Maintainers cutting a release should follow [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Reporting bugs and requesting features
 

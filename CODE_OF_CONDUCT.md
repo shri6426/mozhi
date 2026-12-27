@@ -59,9 +59,12 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers privately through GitHub (for example, via
-the repository's private reporting tools or a direct message to a maintainer).
-All complaints will be reviewed and investigated promptly and fairly.
+reported privately to the project maintainer,
+[@shri6426](https://github.com/shri6426), using the private contact options on
+that GitHub profile, or through GitHub's private reporting tools on the
+repository when available. Please do not open a public issue about another
+person's behavior. All complaints will be reviewed and investigated promptly
+and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.

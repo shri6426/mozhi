@@ -1,4 +1,4 @@
-"""Model catalogue, download tracking and checksums.
+"""Model catalogue and downloaded-model detection.
 
 One-time online step: model download. Dictation itself never needs network.
 """
@@ -96,16 +96,38 @@ def model_path(model_id: str) -> Path:
     return models_dir() / ("models--" + repo.replace("/", "--"))
 
 
+_REQUIRED_MODEL_FILES = ("model.bin", "config.json", "tokenizer.json")
+_VOCABULARY_FILES = ("vocabulary.txt", "vocabulary.json")
+
+
+def _is_complete_snapshot(snap: Path) -> bool:
+    """True when a snapshot has every file faster-whisper needs to load it."""
+    try:
+        for name in _REQUIRED_MODEL_FILES:
+            p = snap / name
+            if not p.is_file() or p.stat().st_size <= 0:
+                return False
+        # Whisper tokenizers ship either vocabulary.txt (most models) or
+        # vocabulary.json; a snapshot missing both fails at load time.
+        return any(
+            (snap / name).is_file() and (snap / name).stat().st_size > 0
+            for name in _VOCABULARY_FILES
+        )
+    except OSError:
+        return False
+
+
 def is_downloaded(model_id: str) -> bool:
     snapshots = model_path(model_id) / "snapshots"
     if not snapshots.is_dir():
         return False
-    for snap in snapshots.iterdir():
-        # model.bin is the large weights file; config.json is tiny. Require
-        # both so a half-finished download does not count as installed.
-        if (snap / "model.bin").is_file() and (snap / "config.json").is_file():
-            return True
-    return False
+    try:
+        return any(
+            snap.is_dir() and _is_complete_snapshot(snap)
+            for snap in snapshots.iterdir()
+        )
+    except OSError:
+        return False
 
 
 __all__ = [

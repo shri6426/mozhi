@@ -7,7 +7,7 @@ from .repositories import (
     Snippet, SnippetRepository,
     SettingsRepository,
 )
-from .retention import enforce_retention, delete_all
+from .retention import enforce_retention, save_with_retention, delete_all
 
 __all__ = [
     "connect",
@@ -15,5 +15,5 @@ __all__ = [
     "DictionaryEntry", "DictionaryRepository",
     "Snippet", "SnippetRepository",
     "SettingsRepository",
-    "enforce_retention", "delete_all",
+    "enforce_retention", "save_with_retention", "delete_all",
 ]

@@ -23,7 +23,8 @@ def _check_speech_stack() -> tuple[bool, str]:
     import av  # noqa: F401
     import ctranslate2  # noqa: F401
     import faster_whisper
-    import huggingface_hub  # noqa: F401
+    from faster_whisper.utils import download_model  # noqa: F401
+    from huggingface_hub import hf_hub_download, snapshot_download  # noqa: F401
     import onnxruntime  # noqa: F401
     import sounddevice  # noqa: F401
     import tokenizers  # noqa: F401
@@ -46,12 +47,18 @@ def _check_qt_ui() -> tuple[bool, str]:
         css = theme.build_stylesheet(theme.DEFAULT_THEME_ID, theme.DEFAULT_ACCENT_ID)
         if "QCheckBox" not in css:
             return False, "stylesheet missing widget rules"
-        if not Path(theme._CHECK_SVG).is_file():
-            return False, f"missing bundled SVG asset: {theme._CHECK_SVG}"
+        for svg_path in (
+            theme._CHECK_SVG,
+            theme._CHECK_DARK_SVG,
+            theme._CHEVRON_LIGHT_SVG,
+            theme._CHEVRON_DARK_SVG,
+        ):
+            if not Path(svg_path).is_file():
+                return False, f"missing bundled SVG asset: {svg_path}"
         if not Path(theme.APP_ICON_PATH).is_file():
             return False, f"missing bundled app icon: {theme.APP_ICON_PATH}"
         app.processEvents()
-        return label.text() == "MOZHI", "Qt widgets + stylesheet + check.svg + app icon"
+        return label.text() == "MOZHI", "Qt widgets + stylesheet + SVG assets + app icon"
     finally:
         label.deleteLater()
 

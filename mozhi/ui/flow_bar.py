@@ -20,11 +20,42 @@ from .theme import resolve_theme, FONT_FAMILY, DEFAULT_THEME_ID, DEFAULT_ACCENT_
 
 
 # Size presets: (active_h, listen_w, work_w, done_w, font_pt)
-_SIZE_PRESETS: dict[str, tuple[int, int, int, int, int]] = {
+SIZE_PRESETS: dict[str, tuple[int, int, int, int, int]] = {
     "tiny": (28, 114, 112, 94, 9),
     "small": (32, 128, 124, 106, 10),
     "medium": (36, 146, 140, 118, 10),
 }
+_SIZE_PRESETS = SIZE_PRESETS  # backwards-compatible alias
+WORK_LABELS = {
+    "processing": "Transcribing…",
+    "transcribing": "Transcribing…",
+    "editing": "Cleaning up…",
+    "inserting": "Inserting…",
+}
+
+
+def dimensions_for(
+    size_mode: str,
+    state: str,
+    *,
+    idle_mode: str = "pill",
+    show_tag: bool = False,
+) -> tuple[float, float]:
+    """Return the pill (width, height) for a state, size preset, and style tag."""
+    ah, lw, ww, dw, _fp = SIZE_PRESETS.get(size_mode, SIZE_PRESETS["small"])
+    if state == "idle":
+        if idle_mode == "dot":
+            return (20.0, 20.0)
+        return (46.0, 8.0)
+    if state in ("recording", "arming"):
+        extra = 30.0 if show_tag else 0.0
+        return (float(lw) + extra, float(ah))
+    if state in WORK_LABELS:
+        return (float(ww), float(ah))
+    if state == "done":
+        return (float(dw), float(max(26, ah - 2)))
+    # no_speech / error
+    return (float(dw + 14), float(max(26, ah - 2)))
 
 
 class FlowBar(QWidget):
@@ -135,20 +166,12 @@ class FlowBar(QWidget):
 
     # ------------------------------------------------------------------ sizing
     def _dimensions_for(self, state: str) -> tuple[float, float]:
-        ah, lw, ww, dw, _fp = _SIZE_PRESETS.get(self._size_mode, _SIZE_PRESETS["small"])
-        if state == "idle":
-            if self._idle_mode == "dot":
-                return (20.0, 20.0)
-            return (46.0, 8.0)
-        if state in ("recording", "arming"):
-            extra = 30.0 if self._show_style_tag else 0.0
-            return (float(lw) + extra, float(ah))
-        if state in ("processing", "transcribing", "editing", "inserting"):
-            return (float(ww), float(ah))
-        if state == "done":
-            return (float(dw), float(max(26, ah - 2)))
-        # no_speech / error
-        return (float(dw + 14), float(max(26, ah - 2)))
+        return dimensions_for(
+            self._size_mode,
+            state,
+            idle_mode=self._idle_mode,
+            show_tag=self._show_style_tag,
+        )
 
     def _morph_to(self, tw: float, th: float, instant: bool = False) -> None:
         self._morph.stop()
@@ -305,12 +328,12 @@ class FlowBar(QWidget):
                 p.setBrush(dot)
                 p.drawEllipse(QRectF(x0 + (w - 6) / 2.0, y0 + (h - 6) / 2.0, 6, 6))
             elif w >= 24:
-                # Minimal center indicator line inside the tiny pill
+                # Minimal centered indicator dot inside the tiny idle pill
                 dot = QColor(accent)
                 dot.setAlpha(185)
                 p.setPen(Qt.NoPen)
                 p.setBrush(dot)
-                p.drawEllipse(QRectF(x0 + 5.5, y0 + (h - 3.6) / 2.0, 3.6, 3.6))
+                p.drawEllipse(QRectF(x0 + (w - 3.6) / 2.0, y0 + (h - 3.6) / 2.0, 3.6, 3.6))
             p.end()
             return
 
@@ -367,7 +390,7 @@ class FlowBar(QWidget):
                 p.drawEllipse(QRectF(ix, y0 + (h - 5.0) / 2.0, 5.0, 5.0))
                 ix += 8.0
             ix += 5.0
-            label = "Polishing…" if self._state == "editing" else "Thinking…"
+            label = WORK_LABELS.get(self._state, "Thinking…")
             font = QFont(FONT_FAMILY, font_pt)
             font.setWeight(QFont.Medium)
             p.setFont(font)
@@ -439,4 +462,4 @@ class FlowBar(QWidget):
         self.move(x, y)
 
 
-__all__ = ["FlowBar"]
+__all__ = ["FlowBar", "SIZE_PRESETS", "WORK_LABELS", "dimensions_for"]

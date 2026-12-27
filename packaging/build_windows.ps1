@@ -20,11 +20,26 @@ if (-not $SkipTests) {
     Write-Host "Skipping unit tests (-SkipTests)." -ForegroundColor DarkGray
 }
 
+Write-Host "Collecting third-party license texts..."
+python packaging/collect_licenses.py
+if ($LASTEXITCODE -ne 0) { throw "License collection failed with exit code $LASTEXITCODE" }
+
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller MOZHI.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed with exit code $LASTEXITCODE" }
 
 $exe = Join-Path $root "dist\MOZHI\MOZHI.exe"
 if (-not (Test-Path $exe)) { throw "Packaged executable not found: $exe" }
+
+# Guard rails: third-party license texts must ship with the bundle, and the
+# removed LLM polish modules must never sneak back into a packaged build.
+$licenseIndex = Join-Path $root "dist\MOZHI\_internal\licenses\INDEX.md"
+if (-not (Test-Path $licenseIndex)) { throw "Bundled third-party license index missing: $licenseIndex" }
+$forbidden = Get-ChildItem -Path (Join-Path $root "dist\MOZHI") -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -in @("llm.py", "prompts.py", "llm.pyc", "prompts.pyc") }
+if ($forbidden) {
+    $names = ($forbidden | ForEach-Object { $_.FullName }) -join "; "
+    throw "Removed LLM modules were found in the bundled build: $names"
+}
 
 Write-Host "Running packaged self-test..."
 $proc = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru

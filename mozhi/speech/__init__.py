@@ -1,1 +1,1 @@
-"""Speech: VAD, transcriber, model catalogue."""
+"""Speech: Faster-Whisper transcriber and model catalogue."""

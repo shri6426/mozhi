@@ -50,17 +50,29 @@ data in reports. Use synthetic examples where possible.
   deterministic and offline, with no Ollama, llama.cpp, LM Studio, or other
   local/remote LLM calls. Legacy `llm_*` settings in an existing database are
   ignored.
-- Text insertion captures the focused window at recording time, skips native
-  Windows password controls and elevated windows when MOZHI is not elevated,
-  and avoids MOZHI's own windows. Web/Electron password fields are not reliably
-  detectable and should not be relied on as protected.
+- Text insertion checks the foreground window and its focused child control for
+  native Windows password controls (via `GetGUIThreadInfo`), skips elevated
+  windows when MOZHI is not elevated, and avoids MOZHI's own windows. Web/Electron
+  password fields are not reliably detectable and should not be relied on as
+  protected.
+- `Esc` and Windows desktop-lock/session-end notifications cancel an in-flight
+  dictation before insertion where possible. An insertion already sent to the
+  target app cannot be recalled.
 - Clipboard save/restore only replaces empty or plain-text clipboards; rich and
-  non-text clipboard contents are never overwritten, and temporary paste clips
-  are marked excluded from clipboard history/cloud sync where supported.
+  non-text clipboard contents are never overwritten. Temporary paste clips and
+  automatic no-target copies are always marked excluded from clipboard history
+  and cloud clipboard sync where supported, independent of the restore setting.
+- History retention is enforced at write time: `never` skips SQLite history
+  writes entirely, and deletions use SQLite `secure_delete` plus
+  `PRAGMA wal_checkpoint(TRUNCATE)` to flush deleted pages from the WAL.
+  Retention is also enforced at startup and immediately when the setting
+  changes.
 - Whisper models are downloaded on demand over HTTPS from Hugging Face; model
-  files are not bundled in the source repository. The Silero VAD ONNX asset
-  ships inside the `faster-whisper` dependency and is bundled by the frozen
-  build; MOZHI does not download it separately.
+  files are not bundled in the source repository. `is_downloaded()` verifies
+  that required files are present and non-empty, but this is a completeness
+  check rather than a cryptographic signature check of upstream weights. The
+  Silero VAD ONNX asset ships inside the `faster-whisper` dependency and is
+  bundled by the frozen build; MOZHI does not download it separately.
 
 ## Out of scope
 

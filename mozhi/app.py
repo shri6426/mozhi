@@ -1,8 +1,9 @@
 """MOZHI application composition root.
 
-Wires: event bus, orchestrator, audio capture, VAD, transcriber, editor,
-inserter, hotkey service (Win+Shift default + live presets), hub window, tray,
-tiny morphing flow bar, themes/accents, chimes, and storage.
+Wires: event bus, orchestrator, audio capture, Faster-Whisper transcriber
+(using its bundled Silero VAD asset), deterministic editor, inserter, hotkey
+service (Win+Shift default + live presets), session-lock watcher, hub window,
+tray, tiny morphing flow bar, themes/accents, chimes, and storage.
 """
 
 from __future__ import annotations
@@ -37,7 +38,13 @@ from .speech.transcriber import FasterWhisperTranscriber
 from .speech.models import is_downloaded
 from .editing import TextEditor, RuleConfig, normalize_style
 from .insert import Inserter as WinInserter
-from .storage import connect, DictationRepository, DictionaryRepository, SettingsRepository
+from .storage import (
+    connect,
+    DictationRepository,
+    DictionaryRepository,
+    SettingsRepository,
+    enforce_retention,
+)
 from .ui.theme import (
     APP_ICON_PATH,
     apply_palette,
@@ -49,6 +56,7 @@ from .ui.flow_bar import FlowBar
 from .ui.tray import TrayIcon
 from .ui.hub.main_window import HubWindow
 from .ui.onboarding import OnboardingWizard
+from .ui.session_watch import SessionLockWatcher
 
 
 class ModelManager:
@@ -76,17 +84,29 @@ class ModelManager:
                     pass
 
     def _run(self, model_id: str) -> bool:
-        from faster_whisper import WhisperModel
         root = models_dir()
-        if not is_downloaded(model_id):
-            self.bus.publish(Event("status", f"Downloading {model_id} model…"))
+        tr = self.transcriber
         try:
+            if not is_downloaded(model_id):
+                self.bus.publish(Event("status", f"Downloading {model_id} model…"))
+                # Download-only: never construct a throwaway WhisperModel here.
+                # The real transcriber loads the weights once, after the UI
+                # actually switches to it.
+                from faster_whisper.utils import download_model
+
+                download_model(model_id, output_dir=str(root))
+                if not is_downloaded(model_id):
+                    raise RuntimeError("Download finished but required model files are missing")
+                # If this model is NOT the active transcriber's model, the
+                # download is complete and the callback/UI will activate it
+                # through the normal settings path. Do not load it twice.
+                if tr is None or getattr(tr, "model_name", None) != model_id:
+                    return True
+            if tr is None or getattr(tr, "model_name", None) != model_id:
+                # Downloaded for later use; nothing to load right now.
+                return True
             self.bus.publish(Event("status", f"Loading {model_id}…"))
-            tr = self.transcriber
-            if tr is not None and getattr(tr, "model_name", None) == model_id:
-                tr.warmup()
-            else:
-                WhisperModel(model_id, device="cpu", compute_type="int8", download_root=str(root))
+            tr.warmup()
             self.current_model = model_id
             self.bus.publish(Event("status", "Model ready"))
             return True
@@ -121,6 +141,12 @@ class MozhiApp:
         # Settings
         settings = self._load_settings()
         self.settings = settings
+        # Apply saved retention at startup (e.g. 24h rows expired while MOZHI
+        # was closed; "never" clears anything left from an older setting).
+        try:
+            enforce_retention(settings.get("retention", "store"), self.conn)
+        except Exception:
+            pass
 
         # Apply saved theme & accent before constructing widgets
         active_theme = apply_palette(
@@ -218,6 +244,15 @@ class MozhiApp:
         self.hub.set_flow_bar(self.flow_bar)
         self.hub.set_tray(self.tray)
 
+        # Real Windows session-lock/shutdown notifications. The orchestrator
+        # already knows how to cancel; this is the production publisher that
+        # was previously missing (tests published the event manually).
+        self._session_watch = None
+        try:
+            self._session_watch = SessionLockWatcher(self.bus, self.hub, parent=self.hub)
+        except Exception as exc:  # noqa: BLE001
+            self.diag.write(f"session_watch_unavailable: {type(exc).__name__}")
+
         # Tray signals
         self.tray.open_hub.connect(lambda: self.hub.switch_page(HubWindow.PAGE_DICTATE))
         self.tray.open_settings.connect(lambda: self.hub.switch_page(HubWindow.PAGE_SETTINGS))
@@ -234,6 +269,14 @@ class MozhiApp:
             tap_guard_ms=self._parse_int(settings.get("tap_guard_ms", "250"), 250),
         )
         self.hotkeys.start()
+
+        # Shortcut changes made mid-dictation are applied once idle, so the
+        # active hold/hands-free session can finish and release cleanly.
+        self._pending_hotkey_chords: tuple | None = None
+        self._hotkey_apply_timer = QTimer(self.app)
+        self._hotkey_apply_timer.setInterval(120)
+        self._hotkey_apply_timer.timeout.connect(self._apply_pending_hotkeys)
+        self._hotkey_apply_timer.start()
 
         # Poll the single-instance show event from the UI thread so launching
         # MOZHI again focuses the existing Hub instead of silently doing nothing.
@@ -264,6 +307,19 @@ class MozhiApp:
             pass
 
     # ---------------------------------------------------------------- helpers
+    def _apply_pending_hotkeys(self) -> None:
+        pending = self._pending_hotkey_chords
+        if not pending or not hasattr(self, "hotkeys"):
+            return
+        if self.orchestrator.session.state != SessionState.IDLE:
+            return
+        try:
+            if self.hotkeys.set_chords(*pending):
+                self._pending_hotkey_chords = None
+                self.diag.write("shortcut_preset_applied_after_idle")
+        except Exception:
+            pass
+
     def _poll_show_request(self) -> None:
         if not wait_show_event(self._show_event, 0):
             return
@@ -356,8 +412,17 @@ class MozhiApp:
         if key == "shortcut_preset":
             preset = get_shortcut_preset(value)
             if hasattr(self, "hotkeys"):
-                self.hotkeys.set_chords(preset.ptt_vks, preset.hf_vks)
-            self.diag.write(f"shortcut_changed preset={preset.id}")
+                chords = (preset.ptt_vks, preset.hf_vks)
+                active = self.orchestrator.session.state != SessionState.IDLE
+                if not active and self.hotkeys.set_chords(*chords):
+                    self._pending_hotkey_chords = None
+                    self.diag.write(f"shortcut_changed preset={preset.id}")
+                else:
+                    # Never rewire chords under an active hold/hands-free
+                    # session: key-up would be ignored and recording could
+                    # hang until the soft limit. Apply after returning to idle.
+                    self._pending_hotkey_chords = chords
+                    self.diag.write(f"shortcut_change_deferred preset={preset.id}")
         elif key == "style":
             sid = normalize_style(value)
             self.editor.style = sid
@@ -446,8 +511,14 @@ class MozhiApp:
         return self.app.exec()
 
     def quit(self) -> None:
+        for timer_name in ("_show_timer", "_hotkey_apply_timer"):
+            try:
+                getattr(self, timer_name).stop()
+            except Exception:
+                pass
         try:
-            self._show_timer.stop()
+            if self._session_watch is not None:
+                self._session_watch.stop()
         except Exception:
             pass
         for fn in (

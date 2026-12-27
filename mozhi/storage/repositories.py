@@ -49,11 +49,14 @@ class DictationRepository:
         q = (query or "").strip()
         if not q:
             return self.list(limit=limit)
-        like = f"%{q}%"
+        # Treat % and _ as literal search characters, not SQL wildcards.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
         rows = self._conn.execute(
             "SELECT id, raw_text, final_text, method, latency_ms, audio_s, created_at, status "
             "FROM dictations "
-            "WHERE final_text LIKE ? OR raw_text LIKE ? OR method LIKE ? "
+            "WHERE final_text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\' "
+            "OR method LIKE ? ESCAPE '\\' "
             "ORDER BY created_at DESC, id DESC LIMIT ?",
             (like, like, like, limit),
         ).fetchall()
@@ -112,12 +115,16 @@ class DictionaryRepository:
         return [DictionaryEntry(**dict(r)) for r in rows]
 
     def add(self, word: str, replacement: Optional[str] = None) -> int:
-        cur = self._conn.execute(
+        word = word.strip()
+        self._conn.execute(
             "INSERT INTO dictionary (word, replacement) VALUES (?, ?) "
             "ON CONFLICT(word) DO UPDATE SET replacement=excluded.replacement",
-            (word.strip(), replacement.strip() if isinstance(replacement, str) and replacement.strip() else None),
+            (word, replacement.strip() if isinstance(replacement, str) and replacement.strip() else None),
         )
-        return int(cur.lastrowid)
+        row = self._conn.execute(
+            "SELECT id FROM dictionary WHERE word=?", (word,)
+        ).fetchone()
+        return int(row["id"])
 
     def remove(self, word: str) -> bool:
         cur = self._conn.execute("DELETE FROM dictionary WHERE word=?", (word,))
@@ -153,12 +160,16 @@ class SnippetRepository:
         return [Snippet(**dict(r)) for r in rows]
 
     def add(self, trigger: str, body: str) -> int:
-        cur = self._conn.execute(
+        trigger = trigger.strip()
+        self._conn.execute(
             "INSERT INTO snippets (trigger, body) VALUES (?, ?) "
             "ON CONFLICT(trigger) DO UPDATE SET body=excluded.body",
-            (trigger.strip(), body),
+            (trigger, body),
         )
-        return int(cur.lastrowid)
+        row = self._conn.execute(
+            "SELECT id FROM snippets WHERE trigger=?", (trigger,)
+        ).fetchone()
+        return int(row["id"])
 
     def remove(self, trigger: str) -> bool:
         cur = self._conn.execute("DELETE FROM snippets WHERE trigger=?", (trigger,))

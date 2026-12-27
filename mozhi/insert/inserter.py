@@ -67,6 +67,21 @@ class FocusToken:
     title: str
 
 
+def _is_password_target(hwnd: int, thread_id: int) -> bool:
+    """True if the foreground window or its focused child is a native password
+    control. Dialogs keep foreground on the top-level window while an Edit child
+    carries ES_PASSWORD, so both are inspected."""
+    if _is_password_field(hwnd):
+        return True
+    try:
+        focus_hwnd = int(w32.get_focus_hwnd(thread_id) or 0)
+    except Exception:
+        focus_hwnd = 0
+    if focus_hwnd and focus_hwnd != hwnd:
+        return _is_password_field(focus_hwnd)
+    return False
+
+
 def capture_focus() -> FocusToken:
     hwnd = int(w32.GetForegroundWindow() or 0)
     thread_id, pid = w32.get_window_thread_pid(hwnd)
@@ -81,7 +96,7 @@ def capture_focus() -> FocusToken:
         thread_id=int(thread_id or 0),
         pid=int(pid or 0),
         elevated=w32.is_process_elevated(int(pid or 0)),
-        is_password=_is_password_field(hwnd),
+        is_password=_is_password_target(hwnd, int(thread_id or 0)),
         title=title,
     )
 
@@ -290,9 +305,11 @@ class Inserter:
         temp_set = False
         temp_seq = 0
         try:
-            # Temporary paste clips are excluded from Windows clipboard
-            # history/cloud sync where supported.
-            temp_seq = Clipboard.set_text(text, private=bool(self.restore_clipboard))
+            # Temporary paste clips are ALWAYS marked excluded from Windows
+            # clipboard history/cloud sync. Restoring the previous clipboard is
+            # a separate user preference; disabling restore must not leave the
+            # dictated transcript in clipboard history.
+            temp_seq = Clipboard.set_text(text, private=True)
             temp_set = True
             time.sleep(0.08)
             sent = _send_ctrl_v()

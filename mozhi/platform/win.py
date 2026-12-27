@@ -55,8 +55,18 @@ PostThreadMessage.restype = wintypes.BOOL
 PostThreadMessage.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
 # Thread/desktop switch notifications
+WM_WTSSESSION_CHANGE = 0x02B1
 WTS_SESSION_LOCK = 0x7
 WTS_SESSION_UNLOCK = 0x8
+NOTIFY_FOR_THIS_SESSION = 0
+
+wtsapi32 = ctypes.windll.wtsapi32
+WTSRegisterSessionNotification = wtsapi32.WTSRegisterSessionNotification
+WTSRegisterSessionNotification.restype = wintypes.BOOL
+WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+WTSUnRegisterSessionNotification = wtsapi32.WTSUnRegisterSessionNotification
+WTSUnRegisterSessionNotification.restype = wintypes.BOOL
+WTSUnRegisterSessionNotification.argtypes = [wintypes.HWND]
 
 # Process integrity
 TOKEN_QUERY = 0x0008
@@ -71,21 +81,24 @@ def is_admin() -> bool:
 
 
 def set_dpi_awareness() -> None:
-    """Try to make the process DPI-aware so windows render crisply at 125%+ scaling.
+    """Try to make the process per-monitor DPI-aware (non-Qt callers only).
 
     Qt 6 sets its own DPI awareness when QApplication is created; calling this
-    before Qt exists makes Qt's own call fail with "Access is denied". Kept for
-    non-Qt callers only.
+    before Qt exists makes Qt's own call fail with "Access is denied".
     """
-    for fn in (
-        "SetProcessDpiAwarenessContext",
-        "SetProcessDPIAware",
-    ):
-        try:
-            getattr(ctypes.windll.shcore if "DpiAwarenessContext" in fn else user32, fn)()
+    try:
+        fn = user32.SetProcessDpiAwarenessContext
+        fn.argtypes = [ctypes.c_void_p]
+        fn.restype = wintypes.BOOL
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (HANDLE)-4
+        if fn(ctypes.c_void_p(-4)):
             return
-        except Exception:
-            continue
+    except Exception:
+        pass
+    try:
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
 
 
 # ULONG_PTR is not exposed in ctypes.wintypes on all Python versions.
@@ -232,6 +245,44 @@ def is_own_window(hwnd: int) -> bool:
     return bool(hwnd) and get_window_pid(hwnd) == int(GetCurrentProcessId())
 
 
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+GetGUIThreadInfo = user32.GetGUIThreadInfo
+GetGUIThreadInfo.restype = wintypes.BOOL
+GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
+
+
+def get_focus_hwnd(thread_id: int) -> int:
+    """Return the keyboard-focus HWND for a GUI thread (0 if unavailable).
+
+    Password dialogs usually own focus on an ``Edit`` child control while the
+    foreground window is the top-level ``#32770`` dialog, so checking only
+    GetForegroundWindow() misses them.
+    """
+    if not thread_id:
+        return 0
+    try:
+        info = GUITHREADINFO()
+        info.cbSize = ctypes.sizeof(GUITHREADINFO)
+        if GetGUIThreadInfo(int(thread_id), ctypes.byref(info)):
+            return int(info.hwndFocus or 0)
+    except Exception:
+        pass
+    return 0
+
+
 class KBDLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [
         ("vkCode", wintypes.DWORD),
@@ -340,15 +391,26 @@ WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 0x102
 
 
-def create_single_instance_mutex() -> ctypes.wintypes.HANDLE | None:
-    """Return a mutex handle if we are the first instance, else None."""
-    h = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+_k32_last_error = ctypes.WinDLL("kernel32", use_last_error=True)
+_CreateMutexW = _k32_last_error.CreateMutexW
+_CreateMutexW.restype = wintypes.HANDLE
+_CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+ERROR_ALREADY_EXISTS = 183
+
+
+def create_single_instance_mutex(name: str = MUTEX_NAME) -> ctypes.wintypes.HANDLE | None:
+    """Return a 64-bit-safe mutex handle if we are the first instance, else None.
+
+    A NULL handle (creation failure) is treated as a distinct failure, not as
+    "already running"; the caller currently exits in both cases, but this keeps
+    the helper honest and testable.
+    """
+    ctypes.set_last_error(0)
+    h = _CreateMutexW(None, False, name)
     if not h:
         return None
-    last_error = kernel32.GetLastError()
-    ERROR_ALREADY_EXISTS = 183
-    if last_error == ERROR_ALREADY_EXISTS:
-        kernel32.CloseHandle(h)
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        CloseHandle(h)
         return None
     return h
 

@@ -69,7 +69,7 @@ ERRORS: dict[str, MozhiError] = {
     "MODEL_LOAD_FAILED": MozhiError(
         code="MODEL_LOAD_FAILED",
         user_message="Could not load the speech model. Re-download or choose another model.",
-        automatic_action="Verify hash; quarantine on mismatch.",
+        automatic_action="Keep the error visible; offer Models page for re-download.",
         retryable=False,
     ),
     "NO_SPEECH": MozhiError(
@@ -136,12 +136,6 @@ ERRORS: dict[str, MozhiError] = {
         code="DB_ERROR",
         user_message="History could not be saved. Dictation will still work.",
         automatic_action="Insertion still succeeds; show warning.",
-        retryable=False,
-    ),
-    "UPDATE_FAILED": MozhiError(
-        code="UPDATE_FAILED",
-        user_message="Update could not be verified. MOZHI was not changed.",
-        automatic_action="Keep old version running.",
         retryable=False,
     ),
 }

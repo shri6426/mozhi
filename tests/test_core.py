@@ -1004,6 +1004,55 @@ def test_no_local_llm_integration():
     assert "root cause" in final
 
 
+def test_legacy_llm_settings_are_ignored():
+    from mozhi.app import MozhiApp
+    from mozhi.storage.repositories import SettingsRepository
+
+    tmp = tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False)
+    tmp.close()
+    try:
+        conn = connect(Path(tmp.name))
+        repo = SettingsRepository(conn)
+        repo.set("llm_enabled", "true")
+        repo.set("llm_model", "qwen2.5:3b")
+        repo.set("llm_url", "http://localhost:11434")
+        repo.set("style", "formal")
+        fake_app = type("FakeApp", (), {"conn": conn})()
+        loaded = MozhiApp._load_settings(fake_app)
+        assert loaded["style"] == "formal"
+        assert not any(key.startswith("llm_") for key in loaded), loaded
+        assert loaded["model"] == "base.en"
+        conn.close()
+    finally:
+        os.unlink(tmp.name)
+
+
+def test_retention_never_skips_insert_and_24h_boundary():
+    from mozhi.storage.repositories import DictationRepository
+    from mozhi.storage.retention import enforce_retention, save_with_retention
+
+    with tempfile.TemporaryDirectory() as td:
+        conn = connect(Path(td) / "retention.sqlite")
+        try:
+            repo = DictationRepository(conn)
+            # A fresh row survives 24h enforcement; a 25-hour-old row does not.
+            fresh = save_with_retention(conn, repo, "store", "fresh", "Fresh.", "rules")
+            assert fresh is not None
+            conn.execute(
+                "INSERT INTO dictations (raw_text, final_text, method, created_at) "
+                "VALUES (?, ?, ?, datetime('now', '-25 hours'))",
+                ("stale", "Stale.", "rules"),
+            )
+            assert enforce_retention("24h", conn) == 1
+            assert [r.final_text for r in repo.list()] == ["Fresh."]
+            # Switching to never purges immediately and returns 0 deleted later.
+            assert enforce_retention("never", conn) == 1
+            assert enforce_retention("never", conn) == 0
+            assert repo.count() == 0
+        finally:
+            conn.close()
+
+
 def test_bus_error_subscriber_no_recursion():
     bus = EventBus()
     calls = []
@@ -1035,6 +1084,400 @@ def test_dictionary_upsert_and_history_stats():
         conn.close()
     finally:
         os.unlink(tmp.name)
+
+
+# ------------------------------------------------------------------ reliability regressions
+def test_desktop_lock_while_idle_does_not_poison_next_dictation():
+    bus = EventBus()
+    results, errors = [], []
+    bus.subscribe("dictation_done", lambda e: results.append(e.payload))
+    bus.subscribe("error", lambda e: errors.append(e.payload))
+    capture, inserter = FakeCapture(), FakeInserter()
+    orch = Orchestrator(bus, capture, FakeTranscriber("hello world"),
+                        FakeEditor(), inserter,
+                        config=OrchestratorConfig(min_hold_ms=10))
+    orch.start()
+    try:
+        bus.publish(Event("session_desktop_lock", {}))
+        time.sleep(0.15)  # let the queued control handler run
+        assert orch.session.state == SessionState.IDLE
+        # The next normal dictation must not be cancelled by the idle lock.
+        bus.publish(Event("ptt_down", {}))
+        assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+        bus.publish(Event("ptt_up", {}))
+        assert _wait_for(lambda: len(results) == 1, timeout=3.0), (results, errors)
+        assert not errors and inserter.inserted == "HELLO WORLD"
+    finally:
+        orch.stop()
+
+
+def test_soft_limit_auto_stops_handsfree():
+    bus = EventBus()
+    results = []
+    bus.subscribe("dictation_done", lambda e: results.append(e.payload))
+    capture, inserter = FakeCapture(), FakeInserter()
+    orch = Orchestrator(bus, capture, FakeTranscriber("long thought"),
+                        FakeEditor(), inserter,
+                        config=OrchestratorConfig(soft_limit_s=0.15))
+    orch.start()
+    try:
+        bus.publish(Event("handsfree_toggle", {"start": True}))
+        assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+        assert _wait_for(lambda: len(results) == 1, timeout=3.0), "soft limit did not finish"
+        assert inserter.inserted == "LONG THOUGHT"
+        assert orch.wait_idle(2.0)
+    finally:
+        orch.stop()
+
+
+def test_editor_exception_falls_back_to_raw():
+    class BrokenEditor:
+        def edit(self, raw, context=None):
+            raise RuntimeError("boom")
+
+    bus = EventBus()
+    results = []
+    bus.subscribe("dictation_done", lambda e: results.append(e.payload))
+    inserter = FakeInserter()
+    orch = Orchestrator(bus, FakeCapture(), FakeTranscriber("keep me"),
+                        BrokenEditor(), inserter,
+                        config=OrchestratorConfig(min_hold_ms=10))
+    orch.start()
+    try:
+        bus.publish(Event("ptt_down", {}))
+        assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+        bus.publish(Event("ptt_up", {}))
+        assert _wait_for(lambda: len(results) == 1, timeout=3.0)
+        assert results[0]["final"] == "keep me"
+        assert results[0]["method"] == "rules_fallback"
+        assert inserter.inserted == "keep me"
+    finally:
+        orch.stop()
+
+
+def test_no_target_auto_copy_marks_clipboard_private():
+    import mozhi.insert.inserter as ins
+
+    class NoTargetInserter(FakeInserter):
+        def insert(self, text):
+            self.calls += 1
+            return False, "NO_TARGET"
+
+    calls = []
+    orig_set = ins.Clipboard.set_text
+    try:
+        ins.Clipboard.set_text = staticmethod(
+            lambda text, private=False: calls.append((text, private)) or 1
+        )
+        bus = EventBus()
+        results = []
+        bus.subscribe("dictation_done", lambda e: results.append(e.payload))
+        orch = Orchestrator(bus, FakeCapture(), FakeTranscriber("hello world"),
+                            FakeEditor(), NoTargetInserter(),
+                            config=OrchestratorConfig(min_hold_ms=10))
+        orch.start()
+        try:
+            bus.publish(Event("ptt_down", {}))
+            assert _wait_for(lambda: orch.session.state == SessionState.RECORDING)
+            bus.publish(Event("ptt_up", {}))
+            assert _wait_for(lambda: len(results) == 1, timeout=3.0)
+            assert results[0]["auto_copied"] is True
+            # The automatic transcript clip must be excluded from clipboard history.
+            assert calls == [("HELLO WORLD", True)], calls
+        finally:
+            orch.stop()
+    finally:
+        ins.Clipboard.set_text = orig_set
+
+
+def test_inserter_private_clip_and_rich_clipboard_untouched():
+    import mozhi.insert.inserter as ins
+
+    token = ins.FocusToken(hwnd=0x7FFF0001, thread_id=1, pid=1,
+                           elevated=False, is_password=False, title="Note")
+    orig = {
+        "capture_focus": ins.capture_focus,
+        "foreground_still": ins.foreground_still,
+        "send": ins._send_ctrl_v,
+        "type": ins._type_text,
+        "set": ins.Clipboard.set_text,
+        "snap": ins.Clipboard.snapshot_text_only,
+        "seq": ins.Clipboard.sequence_number,
+        "clear": ins.Clipboard.clear,
+    }
+    try:
+        ins.capture_focus = lambda: token
+        ins.foreground_still = lambda tok: True
+        ins._send_ctrl_v = lambda: 4
+        ins._type_text = lambda text: True
+
+        # 1) Restore OFF: the temporary paste clip must still be private.
+        calls = []
+        ins.Clipboard.snapshot_text_only = staticmethod(lambda: (True, "old"))
+        ins.Clipboard.set_text = staticmethod(
+            lambda text, private=False: calls.append((text, private)) or 5
+        )
+        ins.Clipboard.sequence_number = staticmethod(lambda: 99)
+        ins.Clipboard.clear = staticmethod(lambda: None)
+        ok, err = ins.Inserter(restore_clipboard=False, enable_typing_fallback=False).insert("secret")
+        assert (ok, err) == (True, None), (ok, err)
+        assert calls == [("secret", True)], calls
+
+        # 2) Rich clipboard: snapshot unsafe -> typed fallback, clipboard untouched.
+        calls.clear()
+        type_calls = []
+        ins._type_text = lambda text: type_calls.append(text) or True
+        ins.Clipboard.snapshot_text_only = staticmethod(lambda: (False, ""))
+        ok, err = ins.Inserter(restore_clipboard=True, enable_typing_fallback=True).insert("rich-safe")
+        assert (ok, err) == (True, None), (ok, err)
+        assert calls == [], f"rich clipboard was modified: {calls}"
+        assert type_calls == ["rich-safe"], type_calls
+    finally:
+        ins.capture_focus = orig["capture_focus"]
+        ins.foreground_still = orig["foreground_still"]
+        ins._send_ctrl_v = orig["send"]
+        ins._type_text = orig["type"]
+        ins.Clipboard.set_text = orig["set"]
+        ins.Clipboard.snapshot_text_only = orig["snap"]
+        ins.Clipboard.sequence_number = orig["seq"]
+        ins.Clipboard.clear = orig["clear"]
+
+
+def test_capture_focus_detects_password_child_in_dialog():
+    import mozhi.insert.inserter as ins
+    from mozhi.platform import win as w32
+    import win32gui
+
+    class FakeWin32Gui:
+        @staticmethod
+        def GetWindowText(_hwnd):
+            return "Sign in"
+
+    saved = (
+        w32.GetForegroundWindow, w32.get_window_thread_pid,
+        w32.is_process_elevated, w32.get_focus_hwnd,
+        ins._is_password_field, ins.win32gui,
+    )
+    try:
+        w32.GetForegroundWindow = lambda: 100
+        w32.get_window_thread_pid = lambda _h: (42, 777)
+        w32.is_process_elevated = lambda _pid: False
+        w32.get_focus_hwnd = lambda tid: 200 if tid == 42 else 0
+        ins._is_password_field = lambda hwnd: hwnd == 200
+        ins.win32gui = FakeWin32Gui
+        tok = ins.capture_focus()
+        assert tok.hwnd == 100 and tok.is_password is True, tok
+        # A normal focused child is not flagged.
+        ins._is_password_field = lambda hwnd: False
+        assert ins.capture_focus().is_password is False
+    finally:
+        (w32.GetForegroundWindow, w32.get_window_thread_pid,
+         w32.is_process_elevated, w32.get_focus_hwnd,
+         ins._is_password_field, ins.win32gui) = saved
+
+
+def test_is_downloaded_requires_complete_snapshot():
+    import mozhi.speech.models as models
+
+    orig = models.model_path
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            snap = root / "snapshots" / "rev1"
+            snap.mkdir(parents=True)
+            models.model_path = lambda _mid: root
+            assert models.is_downloaded("base.en") is False
+            (snap / "model.bin").write_bytes(b"weights")
+            (snap / "config.json").write_text("{}", encoding="utf-8")
+            assert models.is_downloaded("base.en") is False  # no tokenizer
+            (snap / "tokenizer.json").write_text("{}", encoding="utf-8")
+            assert models.is_downloaded("base.en") is False  # no vocabulary
+            (snap / "vocabulary.txt").write_text("a\nb\n", encoding="utf-8")
+            assert models.is_downloaded("base.en") is True
+            (snap / "model.bin").write_bytes(b"")  # zero-byte partial weights
+            assert models.is_downloaded("base.en") is False
+    finally:
+        models.model_path = orig
+
+
+def test_model_manager_download_only_then_loads_once():
+    import mozhi.app as appmod
+    import faster_whisper.utils as fw_utils
+
+    events = []
+    bus = EventBus()
+    bus.subscribe("status", lambda e: events.append(e.payload))
+    bus.subscribe("error", lambda e: events.append(("error", e.payload)))
+
+    class FakeTranscriber:
+        model_name = "base.en"
+        warmups = 0
+
+        def warmup(self):
+            self.warmups += 1
+
+    tr = FakeTranscriber()
+    mgr = appmod.ModelManager.__new__(appmod.ModelManager)
+    mgr.bus, mgr.transcriber, mgr.current_model = bus, tr, "base.en"
+
+    state = {"downloaded": False, "downloads": 0}
+    orig_is_downloaded = appmod.is_downloaded
+    orig_download_model = fw_utils.download_model
+    try:
+        appmod.is_downloaded = lambda _mid: state["downloaded"]
+
+        def fake_download(model_id, output_dir=None):
+            state["downloads"] += 1
+            state["downloaded"] = True
+            return str(output_dir)
+
+        fw_utils.download_model = fake_download
+
+        # Download for another (not yet active) model: no WhisperModel load.
+        assert mgr._run("small.en") is True
+        assert state["downloads"] == 1
+        assert tr.warmups == 0, "download-only path constructed/loaded the model"
+        assert mgr.current_model == "base.en"
+        assert not any(isinstance(e, tuple) for e in events), events
+
+        # After the UI switches the transcriber, the same model loads once.
+        tr.model_name = "small.en"
+        assert mgr._run("small.en") is True
+        assert state["downloads"] == 1, "already-downloaded model was re-downloaded"
+        assert tr.warmups == 1, tr.warmups
+        assert mgr.current_model == "small.en"
+        assert events[-1] == "Model ready", events
+
+        # A second ensure on the active model does not download again.
+        assert mgr._run("small.en") is True
+        assert state["downloads"] == 1 and tr.warmups == 2
+    finally:
+        appmod.is_downloaded = orig_is_downloaded
+        fw_utils.download_model = orig_download_model
+
+
+def test_set_chords_refused_during_active_hold():
+    events = []
+    svc, key, w32 = _hook_proc(events)
+    key(w32.VK_WIN, up=False)
+    key(w32.VK_LSHIFT, up=False)
+    assert [e[0] for e in events] == ["ptt_down"]
+    # Changing shortcuts mid-hold must be refused, not silently strand the hold.
+    assert svc.set_chords({w32.VK_CONTROL, w32.VK_WIN},
+                          {w32.VK_CONTROL, w32.VK_WIN, w32.VK_SPACE}) is False
+    time.sleep(0.3)
+    key(w32.VK_LSHIFT, up=True)
+    assert [e[0] for e in events] == ["ptt_down", "ptt_up"], events
+    # Once the session reports idle, the new chords apply normally.
+    svc._on_status(Event("status", "idle"))
+    assert svc.set_chords({w32.VK_CONTROL, w32.VK_WIN},
+                          {w32.VK_CONTROL, w32.VK_WIN, w32.VK_SPACE}) is True
+
+
+def test_mutex_handle_width_and_single_instance():
+    from ctypes import wintypes
+    from mozhi.platform import win as w32
+    assert w32._CreateMutexW.restype is wintypes.HANDLE
+    name = f"Local\\MOZHI_TestMutex_{os.getpid()}"
+    h1 = w32.create_single_instance_mutex(name)
+    assert h1, "first instance did not get a mutex"
+    try:
+        assert w32.create_single_instance_mutex(name) is None
+    finally:
+        w32.CloseHandle(h1)
+    # After release, the name is available again.
+    h3 = w32.create_single_instance_mutex(name)
+    assert h3
+    w32.CloseHandle(h3)
+
+
+def test_retention_policy_never_24h_and_wal_scrub():
+    from mozhi.storage.repositories import DictationRepository
+    from mozhi.storage.retention import save_with_retention
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "mozhi.sqlite"
+        conn = connect(db_path)
+        try:
+            repo = DictationRepository(conn)
+            save_with_retention(conn, repo, "store",
+                                "Top secret never phrase", "Top secret never phrase.",
+                                "rules:natural", 10, 1.0)
+            conn.execute(
+                "INSERT INTO dictations (raw_text, final_text, method, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                ("old row", "Old row.", "rules", "2020-01-01 00:00:00"),
+            )
+            # 24h saves the new row and purges expired rows.
+            rid = save_with_retention(conn, repo, "24h", "fresh", "Fresh.", "rules", 5, 0.5)
+            assert rid is not None
+            texts = [r.final_text for r in repo.list()]
+            assert set(texts) == {"Fresh.", "Top secret never phrase."}, texts
+            assert "Old row." not in texts
+
+            # never: no row is written and old rows are purged + WAL scrubbed.
+            assert save_with_retention(conn, repo, "never",
+                                       "Second secret never phrase",
+                                       "Second secret never phrase.",
+                                       "rules") is None
+            assert repo.count() == 0
+            wal = Path(str(db_path) + "-wal")
+            if wal.exists():
+                assert wal.stat().st_size == 0, wal.stat().st_size
+            blob = db_path.read_bytes()
+            for phrase in (b"Top secret never phrase", b"Second secret never phrase",
+                           b"Fresh."):
+                assert phrase not in blob, f"deleted transcript remained in DB: {phrase!r}"
+        finally:
+            conn.close()
+
+
+def test_search_escapes_wildcards_and_dictionary_upsert_returns_id():
+    from mozhi.storage.repositories import (
+        DictationRepository, DictionaryRepository, SnippetRepository,
+    )
+    tmp = tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False)
+    tmp.close()
+    try:
+        conn = connect(Path(tmp.name))
+        hrepo = DictationRepository(conn)
+        hrepo.save("a", "Progress is 100% done.", "rules")
+        hrepo.save("b", "Plain text only.", "rules")
+        hrepo.save("c", "snake_case name.", "rules")
+        assert len(hrepo.search("%")) == 1
+        assert len(hrepo.search("100%")) == 1
+        assert len(hrepo.search("_")) == 1
+        assert len(hrepo.search("0% d")) == 1
+        assert len(hrepo.search("not_there")) == 0
+        drepo = DictionaryRepository(conn)
+        first = drepo.add("mozhi", "MOZHI")
+        second = drepo.add("mozhi", "Mozhi")
+        assert first == second and first > 0, (first, second)
+        assert drepo.lookup("mozhi").replacement == "Mozhi"
+        srepo = SnippetRepository(conn)
+        s1 = srepo.add("sig", "one")
+        s2 = srepo.add("sig", "two")
+        assert s1 == s2 and s1 > 0
+        conn.close()
+    finally:
+        os.unlink(tmp.name)
+
+
+def test_session_lock_message_mapping():
+    from mozhi.ui.session_watch import lock_event_source
+    from mozhi.platform import win as w32
+    from ctypes import wintypes
+
+    msg = wintypes.MSG()
+    msg.message = w32.WM_WTSSESSION_CHANGE
+    msg.wParam = w32.WTS_SESSION_LOCK
+    assert lock_event_source(msg) == "wts_lock"
+    msg.wParam = w32.WTS_SESSION_UNLOCK
+    assert lock_event_source(msg) is None
+    msg.message = w32.WM_ENDSESSION
+    msg.wParam = 1
+    assert lock_event_source(msg) == "session_end"
+    msg.message = 0x0001
+    assert lock_event_source(msg) is None
 
 
 if __name__ == "__main__":

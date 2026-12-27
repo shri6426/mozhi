@@ -53,10 +53,12 @@ class Inserter(Protocol):
 
 @dataclass
 class OrchestratorConfig:
-    min_hold_ms: int = 250          # tap guard
-    cancel_window_ms: int = 450     # hands-free quick-toggle cancel
-    soft_limit_s: float = 300.0     # 5 min soft stop
-    hard_limit_s: float = 1200.0    # 20 min hard stop
+    # Tap-guard and hands-free quick-toggle timing are enforced in HotkeyService
+    # from real key timestamps; these fields remain accepted for compatibility
+    # with callers that pass them.
+    min_hold_ms: int = 250
+    cancel_window_ms: int = 450
+    soft_limit_s: float = 300.0     # 5 min soft stop for hands-free recording
     model: str = "base.en"
     language: str | None = None
     initial_prompt: str | None = None
@@ -92,7 +94,6 @@ class Orchestrator:
         self._q: "queue.Queue[object]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
         self._limit_timer: Optional[threading.Timer] = None
-        self._last_context: str | None = None
         # Set immediately from the publisher thread (keyboard hook / session
         # notification) when Esc or desktop-lock arrives while a session is
         # live. The worker is busy inside transcribe/edit during processing, so
@@ -121,9 +122,9 @@ class Orchestrator:
     def _on_control_signal(self, event: Event) -> None:
         """Non-blocking publisher-thread handler for Esc / desktop lock."""
         try:
-            if event.kind == "session_desktop_lock":
-                self._cancel_requested.set()
-            elif self.session.state in self._cancellable_states:
+            # Only latch cancellation for a live, cancellable session. A lock
+            # that arrives while IDLE must not poison the next dictation.
+            if self.session.state in self._cancellable_states:
                 self._cancel_requested.set()
         except Exception:
             pass
@@ -221,6 +222,9 @@ class Orchestrator:
 
     def _begin_session(self) -> bool:
         """Open the microphone and enter RECORDING. Returns True on success."""
+        # A new session always starts uncancelled, regardless of any stale
+        # control signal observed while idle.
+        self._cancel_requested.clear()
         self.session = Session()
         self.session.transition(SessionState.ARMING)
         now = self._now()
@@ -379,6 +383,7 @@ class Orchestrator:
                 self.capture.cancel()
             except Exception:
                 pass
+            self.session.transition(SessionState.CANCELLED)
             self._reset_to_idle()
 
     # ------------------------------------------------------------------ pipeline
@@ -414,9 +419,7 @@ class Orchestrator:
         self._emit_status("editing")
         active_style = getattr(self.editor, "style", self.config.style)
         try:
-            final, method, warnings = self.editor.edit(
-                raw, context=getattr(self, "_last_context", None)
-            )
+            final, method, warnings = self.editor.edit(raw, context=None)
         except Exception:
             final, method, warnings = raw, "rules_fallback", ["editor failed; using raw"]
         if self._abort_if_cancelled():
@@ -426,6 +429,10 @@ class Orchestrator:
         self.session.warnings = warnings
         self.session.transition(SessionState.INSERTING)
         self._emit_status("inserting")
+        # Last-moment Esc / desktop-lock re-check: close the gap between the
+        # edit return and handing text to the inserter.
+        if self._abort_if_cancelled():
+            return
         try:
             ok, err_code = self.inserter.insert(final)
         except Exception:
@@ -434,7 +441,9 @@ class Orchestrator:
         if not ok and err_code == "NO_TARGET" and self.config.auto_copy_on_no_target:
             try:
                 from ..insert.inserter import Clipboard
-                Clipboard.set_text(final)
+                # Automatic transcript clips are always marked private so they
+                # stay out of Windows clipboard history / cloud sync.
+                Clipboard.set_text(final, private=True)
                 auto_copied = True
             except Exception:
                 auto_copied = False

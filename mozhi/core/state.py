@@ -1,13 +1,12 @@
 """Session state machine for a dictation turn.
 
-States (from 05 blueprint §3.1):
+States:
     Idle -> Arming -> Recording -> Finalizing -> Transcribing -> Editing -> Inserting -> Idle
-    Arming -> Cancelled (tap guard)
-    Recording -> Cancelled (Esc)
-    Finalizing -> Error / LimitStop
-    Transcribing -> Error
-    Editing -> Inserting (deterministic rules/styles; falls back to raw on error)
-    NoSpeech -> Idle
+    Recording -> Cancelled: short tap guard, Esc, or desktop lock
+    Finalizing -> Error: microphone lost (MIC_LOST)
+    Transcribing -> Error: ASR failure (ASR_ERROR)
+    Transcribing -> NoSpeech -> Idle: empty transcript
+    Editing -> Inserting: deterministic rules/styles (falls back to raw on error)
 """
 
 from __future__ import annotations

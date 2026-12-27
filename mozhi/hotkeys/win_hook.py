@@ -91,16 +91,22 @@ class HotkeyService:
         self._lock = threading.RLock()
         self._last_emit: dict[str, float] = {}
 
-    def set_chords(self, ptt_chord: Iterable[int], handsfree_chord: Iterable[int]) -> None:
-        """Update active shortcuts live without restarting the hook thread."""
+    def set_chords(self, ptt_chord: Iterable[int], handsfree_chord: Iterable[int]) -> bool:
+        """Update active shortcuts live without restarting the hook thread.
+
+        Refuses (returns False) while a hold / hands-free session is active or a
+        start press is still queued. Resetting chord state mid-session would make
+        the hook ignore the eventual key-up and leave the microphone recording.
+        Callers should retry once the session is idle.
+        """
         with self._lock:
+            if self._ptt_active or self._hf_active or self._awaiting_record:
+                return False
             self.ptt_chord = set(ptt_chord)
             self.handsfree_chord = set(handsfree_chord)
-            self._ptt_active = False
-            self._hf_active = False
-            self._awaiting_record = False
             self._ptt_down_time = 0.0
             self._hf_arm_time = 0.0
+            return True
 
     # ------------------------------------------------------------------ start/stop
     def start(self) -> None:

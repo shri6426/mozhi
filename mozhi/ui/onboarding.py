@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QComboBox, QFrame, QProgressBar, QButtonGroup,
@@ -11,17 +12,40 @@ from PySide6.QtWidgets import (
 from ..audio.devices import input_devices, default_input_device
 from ..editing.style import STYLES
 from ..speech.models import list_models, is_downloaded
-from .theme import build_stylesheet, DEFAULT_THEME_ID, DEFAULT_ACCENT_ID, INK
+from .hub.main_window import BrandMark
+from .theme import (
+    APP_ICON_PATH, build_stylesheet, resolve_theme,
+    DEFAULT_THEME_ID, DEFAULT_ACCENT_ID, FONT_FAMILY,
+)
 
 
 class OnboardingWizard(QDialog):
-    def __init__(self, parent=None, on_complete=None) -> None:
+    def __init__(
+        self,
+        parent=None,
+        on_complete=None,
+        theme_id: str | None = None,
+        accent_id: str | None = None,
+        devices: list[dict] | None = None,
+        default_device_index: int | None = None,
+    ) -> None:
         super().__init__(parent)
         self.on_complete = on_complete
+        # Injectable so documentation screenshots and tests never enumerate
+        # (and accidentally publish) the user's real hardware names.
+        self._devices = devices
+        self._default_device_index = default_device_index
         self.setWindowTitle("Welcome to MOZHI")
+        self.setWindowIcon(QIcon(APP_ICON_PATH))
         self.setModal(True)
-        self.resize(560, 440)
-        self.setStyleSheet(build_stylesheet(DEFAULT_THEME_ID, DEFAULT_ACCENT_ID))
+        self.resize(580, 480)
+
+        self._theme_id = theme_id or getattr(parent, "_theme_id", DEFAULT_THEME_ID)
+        self._accent_id = accent_id or getattr(parent, "_accent_id", DEFAULT_ACCENT_ID)
+        self._active_theme = resolve_theme(self._theme_id, self._accent_id)
+        self.setStyleSheet(
+            build_stylesheet(self._active_theme.palette.id, self._active_theme.accent.id)
+        )
 
         self._step = 0
         self._selected_mic: int | None = None
@@ -39,12 +63,32 @@ class OnboardingWizard(QDialog):
 
     def _build_ui(self) -> None:
         self._root = QVBoxLayout(self)
-        self._root.setContentsMargins(28, 26, 28, 24)
+        self._root.setContentsMargins(28, 24, 28, 24)
         self._root.setSpacing(14)
 
+        header = QHBoxLayout()
+        header.setSpacing(9)
+        brand = BrandMark(28)
+        brand.set_accent(self._active_theme.accent.hex)
+        header.addWidget(brand)
+        wordmark = QLabel("MOZHI")
+        wordmark_font = QFont(FONT_FAMILY)
+        wordmark_font.setPixelSize(14)
+        wordmark_font.setWeight(QFont.ExtraBold)
+        wordmark_font.setLetterSpacing(QFont.AbsoluteSpacing, 1.8)
+        wordmark.setFont(wordmark_font)
+        header.addWidget(wordmark)
+        header.addStretch()
+        self._step_dots = QLabel("")
+        self._step_dots.setObjectName("MonoMeta")
+        self._step_dots.setStyleSheet(
+            f"color: {self._active_theme.accent.hex}; font-size: 12px;"
+        )
+        header.addWidget(self._step_dots)
         self._step_badge = QLabel("")
         self._step_badge.setObjectName("Pill")
-        self._root.addWidget(self._step_badge, alignment=Qt.AlignLeft)
+        header.addWidget(self._step_badge)
+        self._root.addLayout(header)
 
         self._title = QLabel("Set up MOZHI")
         self._title.setObjectName("DisplayTitle")
@@ -56,6 +100,7 @@ class OnboardingWizard(QDialog):
         self._root.addWidget(self._subtitle)
 
         self._page_stack = QVBoxLayout()
+        self._page_stack.setSpacing(0)
         self._root.addLayout(self._page_stack, 1)
 
         self._nav = QHBoxLayout()
@@ -85,6 +130,9 @@ class OnboardingWizard(QDialog):
         last = idx == len(self._pages) - 1
         self._btn_next.setText("Start using MOZHI" if last else "Next")
         self._step_badge.setText(f"STEP {idx + 1} / {len(self._pages)}")
+        self._step_dots.setText(
+            "  ".join("●" if i == idx else "○" for i in range(len(self._pages)))
+        )
 
     def _prev(self) -> None:
         if self._step > 0:
@@ -121,21 +169,30 @@ class OnboardingWizard(QDialog):
         frame.setObjectName("Panel")
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(12)
+        lay.setSpacing(11)
         return frame, lay
+
+    @staticmethod
+    def _field_label(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setStyleSheet("font-size: 12px; font-weight: 600;")
+        return label
 
     def _page_mic(self) -> None:
         self._title.setText("Microphone")
-        self._subtitle.setText("MOZHI opens the mic only while you hold Win + Shift.")
+        self._subtitle.setText("MOZHI opens the mic only while you hold your shortcut.")
         frame, lay = self._make_card()
-        lay.addWidget(QLabel("Input device"))
+        lay.addWidget(self._field_label("Input device"))
         self._mic_combo = QComboBox()
         self._mic_combo.addItem("System default microphone", None)
-        devs = input_devices()
-        default_idx = default_input_device()
+        devs = list(self._devices) if self._devices is not None else input_devices()
+        default_idx = (
+            self._default_device_index if self._devices is not None else default_input_device()
+        )
         for d in devs:
-            label = d["name"] + (" (default)" if d.get("is_default") else "")
-            self._mic_combo.addItem(label, d["index"])
+            # The OS default device is preselected below; appending "(default)"
+            # to long device names only caused the combo text to be clipped.
+            self._mic_combo.addItem(d["name"], d["index"])
         i = -1
         if self._selected_mic is not None:
             i = self._mic_combo.findData(self._selected_mic)
@@ -146,20 +203,22 @@ class OnboardingWizard(QDialog):
         lay.addWidget(self._mic_combo)
         hint = QLabel("You can calibrate levels anytime in Settings → Microphone.")
         hint.setObjectName("Muted")
+        hint.setWordWrap(True)
         lay.addWidget(hint)
         lay.addStretch()
         self._page_stack.addWidget(frame)
 
     def _page_model(self) -> None:
         self._title.setText("Speech model")
-        self._subtitle.setText("Downloads once and runs 100% offline.")
+        self._subtitle.setText("Downloads once and runs fully offline on your PC.")
         frame, lay = self._make_card()
+        lay.addWidget(self._field_label("Model"))
         self._model_combo = QComboBox()
         models = list_models()
+        self._models_by_id = {m.id: m for m in models}
         for m in models:
-            tag = " · Recommended" if m.recommended else ""
-            status = "  ✓ Installed" if is_downloaded(m.id) else ""
-            self._model_combo.addItem(f"{m.name} ({m.accuracy}) — ~{m.size_mb} MB{tag}{status}", m.id)
+            installed = "  ✓" if is_downloaded(m.id) else ""
+            self._model_combo.addItem(f"{m.name} — ~{m.size_mb} MB{installed}", m.id)
         i = self._model_combo.findData(self._selected_model) if self._model_chosen else -1
         if i < 0:
             for m in models:
@@ -172,21 +231,49 @@ class OnboardingWizard(QDialog):
         if i >= 0:
             self._model_combo.setCurrentIndex(i)
         lay.addWidget(self._model_combo)
+
+        self._model_hint = QLabel("")
+        self._model_hint.setObjectName("Muted")
+        self._model_hint.setWordWrap(True)
+        self._model_combo.currentIndexChanged.connect(self._update_model_hint)
+        self._update_model_hint()
+        lay.addWidget(self._model_hint)
+
         self._progress = QProgressBar()
         self._progress.setRange(0, 0)
         self._progress.hide()
         lay.addWidget(self._progress)
-        note = QLabel("Base English is the lightweight ~140 MB default. Small English (~464 MB) gives stronger accuracy on casual speech and accents.")
+        note = QLabel(
+            "Base English is the lightweight ~142 MB default. Small English (~464 MB) "
+            "is a stronger upgrade for casual speech and accents."
+        )
         note.setObjectName("Muted")
         note.setWordWrap(True)
         lay.addWidget(note)
         lay.addStretch()
         self._page_stack.addWidget(frame)
 
+    def _update_model_hint(self, _index: int = 0) -> None:
+        model_id = self._model_combo.currentData() or "base.en"
+        entry = self._models_by_id.get(model_id)
+        if entry is None:
+            self._model_hint.setText("")
+            return
+        installed = is_downloaded(entry.id)
+        state = "Installed — ready offline." if installed else f"Downloads once on first use (~{entry.size_mb} MB)."
+        tags = []
+        if entry.recommended:
+            tags.append("Recommended upgrade")
+        tags.append(f"{entry.accuracy} accuracy")
+        tags.append(f"{entry.speed} speed")
+        extra = f" {entry.notes}" if entry.notes else ""
+        self._model_hint.setText(f"{' · '.join(tags)}.\n{state}{extra}")
+
     def _page_style(self) -> None:
         self._title.setText("Writing style")
-        self._subtitle.setText("Speak casually — MOZHI can output polished, formal prose automatically.")
+        self._subtitle.setText("Speak casually — MOZHI formats the output deterministically, with no LLM.")
         frame, lay = self._make_card()
+        lay.addWidget(self._field_label("Default writing style"))
         pills = QHBoxLayout()
         pills.setSpacing(6)
         grp = QButtonGroup(self)
@@ -204,6 +291,7 @@ class OnboardingWizard(QDialog):
             btn.setObjectName("PresetChip")
             btn.setCheckable(True)
             btn.setChecked(spec.id == self._selected_style)
+            btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda _c, sp=spec: _pick(sp))
             grp.addButton(btn)
             pills.addWidget(btn)
@@ -216,9 +304,21 @@ class OnboardingWizard(QDialog):
         self._page_stack.addWidget(frame)
 
     def _page_finish(self) -> None:
-        self._title.setText("Ready")
-        self._subtitle.setText("Hold Win + Shift to pop open the tiny listening pill and speak.")
+        self._title.setText("You're all set")
+        self._subtitle.setText("Hold your shortcut to pop open the tiny listening pill and speak.")
         frame, lay = self._make_card()
+
+        hero = QHBoxLayout()
+        hero.setSpacing(12)
+        mark = BrandMark(40)
+        mark.set_accent(self._active_theme.accent.hex)
+        hero.addWidget(mark)
+        hero_text = QLabel("MOZHI is ready. Your voice stays on this PC.")
+        hero_text.setStyleSheet("font-size: 14px; font-weight: 600;")
+        hero_text.setWordWrap(True)
+        hero.addWidget(hero_text, 1)
+        lay.addLayout(hero)
+
         for label, keys in (
             ("Hold to listen", ("Win", "Shift")),
             ("Hands-free toggle", ("Win", "Shift", "Space")),
@@ -235,10 +335,13 @@ class OnboardingWizard(QDialog):
                 cap = QLabel(k); cap.setObjectName("Keycap")
                 row.addWidget(cap)
             lay.addLayout(row)
-        note = QLabel("You can change the theme, accent color, pill size, and shortcut preset anytime in Customize.")
+        note = QLabel(
+            "You can change the theme, accent color, Flow Bar size, and shortcut "
+            "preset anytime in Customize."
+        )
         note.setObjectName("Muted")
         note.setWordWrap(True)
-        lay.addSpacing(8)
+        lay.addSpacing(6)
         lay.addWidget(note)
         lay.addStretch()
         self._page_stack.addWidget(frame)

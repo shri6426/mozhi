@@ -9,6 +9,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- App-wide visual polish: consistent page header lockups, branded tray icon and menu, centered
+  idle Flow Bar dot, shared Flow Bar sizing/labels, History and Dictionary empty states, disabled
+  and hover states for buttons/table actions, themed combo chevrons and checkmarks, local
+  history time/method formatting, checkable preview state controls, and dark-text contrast on
+  bright accents.
+- Rewritten onboarding wizard (step dots, model notes, checkable style chips, finish hero) that
+  defaults to `base.en` and accepts injected synthetic device lists.
+- Rebranded About page with brand mark hero, feature pills, How It Works and Privacy cards, and
+  stack/license summary.
+- Real Windows session-lock/shutdown watcher (`mozhi/ui/session_watch.py`) registered through WTS
+  session notifications and a Qt native event filter.
+- Synthetic demo screenshot generator (`tools/capture_screenshots.py`) and brand/social assets
+  (`docs/assets/`, `packaging/make_brand_assets.py`).
+- Documentation set: `docs/PRIVACY.md`, `docs/ARCHITECTURE.md`, `docs/FAQ.md`,
+  `docs/RELEASING.md`, and a restructured `README.md` with badges, screenshot gallery, model
+  table, privacy summary, and architecture diagram.
+- Third-party license collection (`packaging/collect_licenses.py`,
+  `packaging/licenses/`) with full license texts bundled in the portable app and installer,
+  including LGPL-3.0 for Qt/PySide6 and vendored extras for CTranslate2 and tokenizers.
+- Build-time guards that fail if bundled license texts are missing or removed LLM modules
+  (`llm.py` / `prompts.py`) reappear in the frozen app.
+- CI and release hardening: `actions/checkout@v7`, `actions/setup-python@v7`, pip check,
+  compileall and source self-test in CI; two-job release workflow with read-only build job,
+  tag/version validation, SLSA provenance attestation (`actions/attest@v4`), pinned Inno Setup
+  6.7.3, and a write-scoped publish job.
+- Grouped Dependabot updates and issue-template contact links for private security reporting and
+  the FAQ.
 - Open-source project files: contributing guide, code of conduct, security
   policy, issue and pull-request templates, CI workflow, and Dependabot config.
 - Package metadata for MIT licensing, supported Python versions, bundled UI SVG
@@ -36,6 +63,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Model downloads now use `faster_whisper.utils.download_model` only (no throwaway
+  `WhisperModel` construction); the active transcriber is warmed only when its model matches, and
+  the Models page no longer claims a model is active if a dictation started mid-download.
+- `is_downloaded()` now requires a complete snapshot: non-empty `model.bin`, `config.json`,
+  `tokenizer.json`, and a `vocabulary.txt`/`vocabulary.json` file.
+- Retention is enforced at startup and immediately when the setting changes; `save_with_retention`
+  centralizes history writes, skips SQLite entirely for `never`, and checkpoints/truncates the WAL
+  after deletions. Clear all is disabled when history is empty.
+- Shortcut preset changes made during an active hold or hands-free session are deferred and
+  applied once the orchestrator returns to idle; `HotkeyService.set_chords` refuses mid-session
+  changes so a key-up is never dropped.
+- Native password-target detection now checks both the foreground window and its focused child
+  control via `GetGUIThreadInfo`; temporary paste clips are always marked private even when
+  clipboard restore is disabled, and automatic no-target copies are private too.
+- Cancellation latches only during a live cancellable session, so a desktop lock while idle no
+  longer cancels the next dictation; cancellation is re-checked immediately before insertion.
+- History search escapes `%` and `_` as literals; dictionary and snippet upserts return the
+  authoritative row id.
+- DPI awareness now uses the Per-Monitor V2 context pointer with fallback; single-instance mutex
+  handling uses a 64-bit-safe HANDLE, `use_last_error`, and `ERROR_ALREADY_EXISTS`.
 - Replaced local-machine setup paths and personal example names in the UI and
   documentation with portable, generic examples.
 - Added `[project.urls]` to `pyproject.toml`.
@@ -80,6 +127,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Removed
 
+- Unused `UPDATE_FAILED` error entry and stale documentation references to removed VAD-only or
+  auto-update behavior.
 - Optional Ollama / local-LLM polish (`mozhi/editing/llm.py`, prompt templates,
   the Hub "Local AI Polish" settings panel, `LLM_UNAVAILABLE`, and `llm_*`
   settings defaults). Editing is now deterministic and offline with no LLM or
