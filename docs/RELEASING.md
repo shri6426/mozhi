@@ -123,8 +123,10 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`:
    tooling, verifies that the tag name equals `v{mozhi.__version__}`, runs tests and source
    self-test, installs Inno Setup 6.7.3, builds with `-SkipTests -RequireInstaller`, and generates
    SLSA build provenance attestations for the zip and installer.
-2. **publish** runs in a separate job with `contents: write`, downloads the build artifact, and
-   creates the GitHub Release with generated release notes and the zip, installer, and
+2. **publish** runs in a separate job with `contents: write`, checks out the tagged commit,
+   downloads the build artifact, renders the release body from the matching `CHANGELOG.md`
+   section with `tools/release_notes.py` (including download, checksum, attestation, and
+   install instructions), and creates the GitHub Release with the zip, installer, and
    `SHA256SUMS.txt` attached.
 
 The workflow also supports `workflow_dispatch` for a build-only dry run (no publish job).

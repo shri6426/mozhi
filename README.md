@@ -271,7 +271,7 @@ mozhi/
 ├─ packaging/         PyInstaller entry point, Inno Setup script, build script,
 │                     brand/icon generators, third-party license texts
 ├─ docs/              privacy, architecture, FAQ, releasing, screenshots, assets
-├─ tools/             synthetic screenshot generator
+├─ tools/             synthetic screenshot generator, release-notes builder
 ├─ tests/test_core.py unit and ABI regression tests
 ├─ MOZHI.spec         PyInstaller bundle definition
 └─ pyproject.toml     package metadata and dependencies

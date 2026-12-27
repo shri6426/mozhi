@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- `tools/release_notes.py` renders GitHub Release bodies from the matching `CHANGELOG.md`
+  section with download, checksum, attestation, and install instructions; the release workflow
+  uses it in the publish job.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

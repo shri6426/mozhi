@@ -1480,6 +1480,34 @@ def test_session_lock_message_mapping():
     assert lock_event_source(msg) is None
 
 
+def test_release_notes_are_built_from_changelog_section():
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "tools" / "release_notes.py"
+    spec = importlib.util.spec_from_file_location("mozhi_release_notes", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    changelog = (
+        "# Changelog\n\n## [Unreleased]\n\n- future only\n\n"
+        "## [9.8.7] - 2030-01-02\n\n### Added\n\n- a shiny thing\n\n"
+        "## [1.0.0] - 2029-01-01\n\n- old\n"
+    )
+    notes = mod.build_notes("v9.8.7", changelog)
+    assert "a shiny thing" in notes
+    assert "future only" not in notes
+    assert "old" not in notes.split("## Downloads")[0]
+    assert "MOZHI-9.8.7-windows-x64-portable.zip" in notes
+    assert "MOZHI-9.8.7-windows-x64-setup.exe" in notes
+    assert "SHA256SUMS.txt" in notes
+    for bad in ("9.9.9", "Unreleased"):
+        try:
+            mod.extract_section(changelog, bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected ValueError for {bad!r}")
+
+
 if __name__ == "__main__":
     import traceback
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

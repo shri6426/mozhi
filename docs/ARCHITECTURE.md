@@ -290,7 +290,8 @@ deterministic editing and absence of LLM modules, and storage path resolution.
   and preserves `%LOCALAPPDATA%\MOZHI` user data on uninstall.
 - `.github/workflows/release.yml` builds on version tags, checks the tag against
   `mozhi.__version__`, attests artifact provenance, and publishes a GitHub Release only from a
-  dedicated write-scoped job.
+  dedicated write-scoped job; `tools/release_notes.py` renders the release body from the
+  matching `CHANGELOG.md` section plus download/verification instructions.
 
 ## Extending MOZHI
 
