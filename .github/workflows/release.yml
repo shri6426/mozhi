@@ -62,8 +62,16 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python -m mozhi --self-test
 
-      - name: Install Inno Setup 6.7.3
-        run: choco install innosetup --version=6.7.3 --no-progress -y
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            Write-Host "Using preinstalled Inno Setup: $((Get-Item $iscc).VersionInfo.FileVersion)"
+          } else {
+            choco install innosetup --version=6.7.3 --no-progress -y --allow-downgrade
+            if ($LASTEXITCODE -ne 0) { throw "Chocolatey failed to install Inno Setup 6.7.3" }
+          }
 
       - name: Build portable bundle and installer
         shell: pwsh

@@ -14,7 +14,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg" alt="Platform: Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB.svg" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/version-0.1.0-ff5a2a.svg" alt="Version 0.1.0">
+  <img src="https://img.shields.io/badge/version-0.2.0-ff5a2a.svg" alt="Version 0.2.0">
   <img src="https://img.shields.io/badge/telemetry-none-success.svg" alt="No telemetry">
   <img src="https://img.shields.io/badge/LLM-none-6f42c1.svg" alt="No LLM">
 </p>

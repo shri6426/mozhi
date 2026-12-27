@@ -3,7 +3,7 @@
 
 #define MyAppName "MOZHI"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 #define MyAppPublisher "MOZHI contributors"
 #define MyAppURL "https://github.com/shri6426/mozhi"

@@ -68,7 +68,7 @@ Warm-up happens in the background on the model worker.
 
 ### I use my own fine-tuned Whisper model. Can I import it?
 
-Custom model import is not implemented in 0.1.0. The Models page lists the curated Faster-Whisper
+Custom model import is not implemented in 0.2.0. The Models page lists the curated Faster-Whisper
 catalogue.
 
 ## Dictation and hotkeys
