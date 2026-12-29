@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77.0"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -37,15 +37,15 @@ classifiers = [
 ]
 
 dependencies = [
-    "PySide6>=6.5",
-    "sounddevice>=0.4",
-    "psutil>=5.9",
-    "pywin32>=306",
-    "faster-whisper>=1.0",
-    "onnxruntime>=1.15",
-    "numpy>=1.24",
-    "huggingface-hub>=0.16",
-    "tqdm>=4.60",
+    "PySide6>=6.12.1",
+    "sounddevice>=0.5.6",
+    "psutil>=7.2.2",
+    "pywin32>=312",
+    "faster-whisper>=1.2.1",
+    "onnxruntime>=1.24.3",
+    "numpy>=2.2.6",
+    "huggingface-hub>=2.8.0",
+    "tqdm>=4.70.2",
 ]
 
 [project.urls]
@@ -55,10 +55,10 @@ issues = "https://github.com/shri6426/mozhi/issues"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    "pytest>=9.2.0",
 ]
 build = [
-    "pyinstaller>=6.16",
+    "pyinstaller>=6.22.3",
 ]
 
 [project.scripts]
