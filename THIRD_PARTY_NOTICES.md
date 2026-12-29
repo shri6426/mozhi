@@ -61,6 +61,8 @@ only modules actually imported by MOZHI are loaded at runtime. See
 
 - **Whisper models** are not bundled with MOZHI source or installers. They are downloaded once
   from Hugging Face when the user chooses or first uses a model, then run fully offline.
+- **Parakeet TDT 0.6B v2** by NVIDIA (CC-BY-4.0, https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2),
+  in the int8 ONNX export published by the sherpa-onnx project. Downloaded only if the user picks it.
 - **Silero VAD** (`silero_vad_v6.onnx`) ships inside the `faster-whisper` dependency and is
   included in the frozen Windows bundle; MOZHI does not download it separately.
 - **Fonts** used in documentation/brand images are Microsoft Windows system fonts (Segoe UI,

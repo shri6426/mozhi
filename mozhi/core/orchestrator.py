@@ -18,7 +18,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional, Protocol
+from typing import Optional, Protocol
 
 from .bus import Event, EventBus
 from .errors import lookup
@@ -64,6 +64,7 @@ class OrchestratorConfig:
     initial_prompt: str | None = None
     style: str = "natural"
     auto_copy_on_no_target: bool = True
+    live: bool = True               # transcribe finished phrases while recording
 
 
 # Sentinel pushed onto the worker queue to stop the worker.
@@ -90,6 +91,7 @@ class Orchestrator:
         self._armed_at: float = 0.0
         self._started_at: float = 0.0
         self._handsfree = False
+        self._live = None               # LiveSession for the current recording
         self._bus_wired = False
         self._q: "queue.Queue[object]" = queue.Queue()
         self._worker: Optional[threading.Thread] = None
@@ -211,7 +213,32 @@ class Orchestrator:
         self._reset_to_idle()
         self.bus.publish(Event("error", {"code": code, "message": err.user_message}))
 
+    def _start_live(self) -> None:
+        """Begin transcribing in the background. Optional: failure is harmless."""
+        self._drop_live()
+        if not self.config.live or not hasattr(self.capture, "read_from"):
+            return
+        try:
+            from ..speech.live import LiveSession
+
+            self._live = LiveSession(
+                self.capture,
+                self.transcriber.transcribe,
+                language=self.config.language,
+                initial_prompt=self.config.initial_prompt,
+                on_text=lambda text: self.bus.publish(Event("partial", text)),
+            )
+            self._live.start()
+        except Exception:
+            self._live = None
+
+    def _drop_live(self) -> None:
+        live, self._live = self._live, None
+        if live is not None:
+            live.cancel()
+
     def _reset_to_idle(self) -> None:
+        self._drop_live()
         self._cancel_limit_timer()
         self._cancel_requested.clear()
         self.session = Session()
@@ -225,6 +252,11 @@ class Orchestrator:
         # A new session always starts uncancelled, regardless of any stale
         # control signal observed while idle.
         self._cancel_requested.clear()
+        # Say so now rather than after the user has spoken into nothing.
+        ready = getattr(self.transcriber, "is_ready", None)
+        if ready is not None and not ready():
+            self._fail("MODEL_MISSING")
+            return False
         self.session = Session()
         self.session.transition(SessionState.ARMING)
         now = self._now()
@@ -247,6 +279,7 @@ class Orchestrator:
             self._fail("MIC_UNAVAILABLE")
             return False
         self.session.transition(SessionState.RECORDING)
+        self._start_live()
         self._emit_status("recording")
         self.bus.publish(Event("recording_started", {}))
         return True
@@ -396,11 +429,22 @@ class Orchestrator:
             self.transcriber.warmup()
             if self._abort_if_cancelled():
                 return
-            raw, meta = self.transcriber.transcribe(
-                pcm, language=self.config.language,
-                initial_prompt=self.config.initial_prompt,
-            )
-        except Exception as exc:  # pragma: no cover - depends on backend
+            live, self._live = self._live, None
+            result = None
+            if live is not None:
+                try:
+                    result = live.finish(pcm, self._cancel_requested.is_set)
+                except Exception:
+                    result = None  # fall through to the ordinary full pass
+                if self._abort_if_cancelled():
+                    return
+            if result is None:
+                result = self.transcriber.transcribe(
+                    pcm, language=self.config.language,
+                    initial_prompt=self.config.initial_prompt,
+                )
+            raw, meta = result
+        except Exception:  # pragma: no cover - depends on backend
             if not self._abort_if_cancelled():
                 self._fail("ASR_ERROR")
             return

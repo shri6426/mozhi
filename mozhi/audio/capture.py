@@ -88,6 +88,11 @@ class AudioCapture:
         self._lock = threading.Lock()
         self._frames: list[np.ndarray] = []
         self._total_samples: int = 0
+        # Samples dropped from the front by the buffer cap, and the absolute
+        # length of the last recording. Live transcription uses both to map
+        # "already transcribed up to here" onto the audio stop() returns.
+        self._dropped_samples: int = 0
+        self._last_total: int = 0
         self._level = 0.0
         self._peak = 0.0
         self._active = False
@@ -115,6 +120,7 @@ class AudioCapture:
             while self._total_samples > max_samples and len(self._frames) > 1:
                 dropped = self._frames.pop(0)
                 self._total_samples -= dropped.shape[0]
+                self._dropped_samples += dropped.shape[0]
 
     def _open(self, rate: int) -> sd.InputStream:
         blocksize = int(rate * self.block_ms / 1000)
@@ -141,6 +147,8 @@ class AudioCapture:
         with self._lock:
             self._frames = []
             self._total_samples = 0
+            self._dropped_samples = 0
+            self._last_total = 0
             self._level = 0.0
             self._peak = 0.0
             self._active = True
@@ -194,9 +202,42 @@ class AudioCapture:
         with self._lock:
             self._active = False
             frames = list(self._frames)
+            self._last_total = self._dropped_samples + self._total_samples
             self._frames = []
             self._total_samples = 0
             self._level = 0.0
+        return self._frames_to_pcm(frames)
+
+    # ------------------------------------------------------------ live access
+    @property
+    def capture_rate(self) -> int:
+        """Rate the stream runs at; positions below count samples at this rate."""
+        return int(self._capture_rate or self.sample_rate)
+
+    @property
+    def last_total(self) -> int:
+        """Absolute length, in capture-rate samples, of the last stopped recording."""
+        return self._last_total
+
+    def read_from(self, start: int) -> tuple[bytes, int]:
+        """Return (16 kHz int16 PCM, absolute end) for audio after `start`.
+
+        Non-destructive: stop() still returns the whole recording, so live
+        transcription can fail at any point without losing speech.
+        """
+        with self._lock:
+            end = self._dropped_samples + self._total_samples
+            need = end - max(int(start), self._dropped_samples)
+            tail: list[np.ndarray] = []
+            for block in reversed(self._frames):
+                if need <= 0:
+                    break
+                tail.append(block if block.shape[0] <= need else block[-need:])
+                need -= block.shape[0]
+        tail.reverse()
+        return self._frames_to_pcm(tail), end
+
+    def _frames_to_pcm(self, frames: list[np.ndarray]) -> bytes:
         if not frames:
             return b""
         pcm_float = np.concatenate(frames, axis=0)

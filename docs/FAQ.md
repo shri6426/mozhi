@@ -39,6 +39,7 @@ code-signing certificate is configured. See [RELEASING.md](RELEASING.md).
 
 ### Which model should I use?
 
+For English, `parakeet-tdt-0.6b-v2` (~661 MB, about 1 GB of memory) is the most accurate.
 `base.en` (~142 MB) is the default and is fine for clear everyday dictation. `small.en`
 (~464 MB) is the recommended upgrade for accents, casual speech, and technical vocabulary. The
 multilingual models (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`) can transcribe other
@@ -47,7 +48,7 @@ languages; deterministic style rules are English-tuned.
 ### Where are models stored?
 
 `%LOCALAPPDATA%\MOZHI\models`, in the Hugging Face cache layout used by Faster-Whisper. Delete a
-model from **Models → Delete** or remove that folder.
+model by removing its folder there.
 
 ### How do I switch models?
 
@@ -81,7 +82,7 @@ recording or processing.
 
 ### The shortcut conflicts with another app.
 
-Open **Customize** and choose another preset (`Win + Shift`, `Ctrl + Win`, `Ctrl + Alt`, or
+Open **Settings** and choose another preset (`Win + Shift`, `Ctrl + Win`, `Ctrl + Alt`, or
 `Alt + Shift`). The hands-free chord for each preset adds `Space`. Full custom chord recording is
 not implemented yet.
 
@@ -168,7 +169,7 @@ error codes. They never contain transcript text, clipboard contents, window titl
 
 ### The mic level does not move in Settings.
 
-Pick a different input device under **Settings → Microphone** and press **Test mic**. Check
+Pick a different input device under **Settings → Microphone** and press **Test**. Check
 Windows **Privacy & security → Microphone** access for desktop apps. USB headsets sometimes
 expose multiple inputs; try each.
 

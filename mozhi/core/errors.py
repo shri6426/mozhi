@@ -32,7 +32,7 @@ ERRORS: dict[str, MozhiError] = {
     ),
     "MODEL_MISSING": MozhiError(
         code="MODEL_MISSING",
-        user_message="Speech model not installed. Open Models to download or import one.",
+        user_message="The speech model isn't ready yet. If it isn't downloading, open Models and download one.",
         automatic_action="Offer Models page; no network auto-start.",
         retryable=True,
     ),
@@ -50,7 +50,7 @@ ERRORS: dict[str, MozhiError] = {
     ),
     "NO_TARGET": MozhiError(
         code="NO_TARGET",
-        user_message="No text field has focus. Click where you want the text, then use Re-insert.",
+        user_message="No text field has focus. Click where you want the text, then press Insert in MOZHI.",
         automatic_action="Keep text in the result panel.",
         retryable=True,
     ),

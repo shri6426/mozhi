@@ -7,8 +7,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- **Model downloads from the app always reported failure.** Files were saved outside the folder
+  layout that MOZHI checks, so onboarding and the Models page could never finish.
+- Pressing the shortcut before a model is ready now says so instead of recording and failing.
+- Whisper's fallback checks never ran because only one temperature was configured, so looping
+  text could be inserted. Runs of stray punctuation after a sentence are removed too.
+- Vocabulary terms were sent to Whisper twice.
+
+### Changed
+
+- Redesigned Hub, onboarding, and Flow Bar. The Flow Bar waveform now shows real microphone levels.
+- Shortcut choice moved from Customize (now Appearance) to Settings.
+- The model is run once at startup, so the first dictation is no longer the slowest.
+- Processor threads match physical cores.
+
 ### Added
 
+- Live transcription: finished phrases are transcribed while you talk (Settings, Speech).
+- Parakeet English speech model.
+- Match Windows light and dark mode; 20 more languages in the picker, including Tamil.
+- Download progress.
 - `tools/release_notes.py` renders GitHub Release bodies from the matching `CHANGELOG.md`
   section with download, checksum, attestation, and install instructions; the release workflow
   uses it in the publish job.

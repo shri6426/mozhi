@@ -1326,10 +1326,10 @@ def test_model_manager_download_only_then_loads_once():
     try:
         appmod.is_downloaded = lambda _mid: state["downloaded"]
 
-        def fake_download(model_id, output_dir=None):
+        def fake_download(model_id, cache_dir=None):
             state["downloads"] += 1
             state["downloaded"] = True
-            return str(output_dir)
+            return str(cache_dir)
 
         fw_utils.download_model = fake_download
 

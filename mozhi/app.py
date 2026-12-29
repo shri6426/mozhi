@@ -11,6 +11,7 @@ from __future__ import annotations
 import queue
 import sys
 import threading
+from contextlib import contextmanager
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
@@ -18,7 +19,6 @@ from PySide6.QtWidgets import QApplication
 
 from . import __version__
 from ._streams import ensure_std_streams
-from .platform.paths import models_dir
 from .platform.diag import DiagLog
 from .platform.win import (
     CloseHandle,
@@ -35,7 +35,7 @@ from .hotkeys import HotkeyService, get_shortcut_preset, DEFAULT_PRESET_ID
 from .audio.capture import AudioCapture as SoundDeviceCapture
 from .audio.chime import play_start_chime, play_stop_chime
 from .speech.transcriber import FasterWhisperTranscriber
-from .speech.models import is_downloaded
+from .speech.models import download, get_model_entry, is_downloaded, model_path
 from .editing import TextEditor, RuleConfig, normalize_style
 from .insert import Inserter as WinInserter
 from .storage import (
@@ -48,7 +48,6 @@ from .storage import (
 from .ui.theme import (
     APP_ICON_PATH,
     apply_palette,
-    resolve_theme,
     DEFAULT_THEME_ID,
     DEFAULT_ACCENT_ID,
 )
@@ -83,18 +82,39 @@ class ModelManager:
                 except Exception:
                     pass
 
+    @contextmanager
+    def _report_progress(self, model_id: str):
+        """Publish download percentage by watching the cache folder grow."""
+        entry = get_model_entry(model_id)
+        expected = (entry.size_mb if entry else 0) * 1_000_000
+        blobs = model_path(model_id) / "blobs"
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(0.5):
+                try:
+                    size = sum(f.stat().st_size for f in blobs.iterdir() if f.is_file())
+                except OSError:
+                    size = 0
+                pct = min(99, int(size * 100 / expected)) if expected else 0
+                self.bus.publish(Event("download_progress", {"model": model_id, "percent": pct}))
+
+        threading.Thread(target=watch, daemon=True, name="mozhi-progress").start()
+        try:
+            yield
+        finally:
+            done.set()
+
     def _run(self, model_id: str) -> bool:
-        root = models_dir()
         tr = self.transcriber
         try:
             if not is_downloaded(model_id):
                 self.bus.publish(Event("status", f"Downloading {model_id} model…"))
-                # Download-only: never construct a throwaway WhisperModel here.
-                # The real transcriber loads the weights once, after the UI
+                # Download-only: never construct a throwaway model here. The
+                # real transcriber loads the weights once, after the UI
                 # actually switches to it.
-                from faster_whisper.utils import download_model
-
-                download_model(model_id, output_dir=str(root))
+                with self._report_progress(model_id):
+                    download(model_id)
                 if not is_downloaded(model_id):
                     raise RuntimeError("Download finished but required model files are missing")
                 # If this model is NOT the active transcriber's model, the
@@ -204,6 +224,7 @@ class MozhiApp:
                 initial_prompt=self._build_initial_prompt(settings),
                 style=active_style,
                 auto_copy_on_no_target=settings.get("auto_copy_no_target", "true") == "true",
+                live=settings.get("live_transcription", "true") == "true",
             ),
         )
         self.orchestrator.start()
@@ -383,6 +404,7 @@ class MozhiApp:
             "beam_size": "5",
             "normalize_audio": "true",
             "hallucination_guard": "true",
+            "live_transcription": "true",
             "style": "natural",
             "theme": DEFAULT_THEME_ID,
             "accent": DEFAULT_ACCENT_ID,
@@ -444,6 +466,8 @@ class MozhiApp:
             self.orchestrator.config.language = value.strip() or None
         elif key == "beam_size":
             self.transcriber.beam_size = max(1, min(self._parse_int(value, 5), 10))
+        elif key == "live_transcription":
+            self.orchestrator.config.live = (value == "true")
         elif key == "normalize_audio":
             self.transcriber.normalize_audio = (value == "true")
         elif key == "hallucination_guard":
@@ -493,6 +517,7 @@ class MozhiApp:
             self.hub._apply_style_ui(style_id)
             model = dlg.selected_model_id()
             self._save_setting("model", model)
+            self.hub._refresh_models()
         self.hub.show()
         if (
             self.settings.get("flow_bar_pos", "bottom") != "hidden"

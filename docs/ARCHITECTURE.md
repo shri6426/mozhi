@@ -92,6 +92,7 @@ must not raise; the bus isolates subscriber exceptions.
 | `status` | Orchestrator | Hub, Flow Bar, tray, chimes, hotkey service |
 | `dictation_done` | Orchestrator | Hub, tray notifications |
 | `nospeech`, `error`, `insert_failed` | Orchestrator | Hub / tray |
+| `partial`, `download_progress` | Live session, `ModelManager` | Hub |
 | `recording_started`, `handsfree` | Orchestrator | UI / tray |
 | `capture_stats` | Orchestrator | Diagnostics |
 
@@ -156,13 +157,20 @@ resets to idle.
 - `FasterWhisperTranscriber` lazily loads a `WhisperModel` (CPU `int8` by default; device
   preference `auto`/`cpu`/`cuda`) and uses Faster-Whisper's bundled Silero VAD.
 - Audio preprocessing normalizes quiet microphone input and boosts level before transcription.
-- Transcription uses beam search, dictionary hotwords as `initial_prompt`, a hallucination/empty
+- `LiveSession` (`live.py`) transcribes at natural pauses while recording. It *commits* a phrase
+  once about 7 s is waiting, and *previews* shorter ones in case the user is finished. It never
+  consumes the recording: any failure falls back to transcribing the whole clip.
+- `ParakeetModel` (`parakeet.py`) runs NVIDIA Parakeet TDT on ONNX Runtime with NumPy features. It
+  reuses the existing `onnxruntime` package so only one copy of the DLL is ever loaded.
+- Do not shorten Whisper's 30 s encoder window to save time. It was measured and makes the text
+  loop.
+- Transcription uses beam search, dictionary terms as `hotwords`, a hallucination/empty
   output guard, and a second more sensitive pass when the first pass looks quiet or empty.
 - `models.py` holds the model catalogue, remote repo mapping, cache path computation
   (`%LOCALAPPDATA%\MOZHI\models\models--<repo>`), and `is_downloaded()`, which requires a complete
   snapshot: non-empty `model.bin`, `config.json`, `tokenizer.json`, and either
   `vocabulary.txt` or `vocabulary.json`.
-- `ModelManager` uses `faster_whisper.utils.download_model` for download-only work and never
+- `ModelManager` uses `models.download()` for download-only work and never
   constructs a throwaway `WhisperModel`. It warms the active transcriber only when
   `transcriber.model_name` matches the requested model.
 
@@ -299,7 +307,7 @@ deterministic editing and absence of LLM modules, and storage path resolution.
 |---|---|---|
 | New cleanup/style rule | `mozhi/editing/rules.py` or `style.py` | Add positive and guard cases in `tests/test_core.py`; run self-test. |
 | New model | `MODEL_CATALOG` and `_REPO_MAP` in `mozhi/speech/models.py` | Verify `is_downloaded` on a real snapshot; update model table in README. |
-| New UI page/setting | `mozhi/ui/hub/main_window.py`, `MozhiApp._load_settings/_save_setting` | Keep defaults persisted and add storage/behavior tests where practical. |
+| New UI page/setting | `mozhi/ui/hub/pages.py` (layout), `mozhi/ui/hub/main_window.py` (behaviour), `MozhiApp._load_settings/_save_setting` | Keep defaults persisted and add storage/behavior tests where practical. |
 | New hotkey preset | `mozhi/hotkeys/chords.py` + Customize UI | Hook tests for press/release and mid-session change deferral. |
 | New dependency | `pyproject.toml` | Run `collect_licenses.py`, update `THIRD_PARTY_NOTICES.md`, verify MIT compatibility. |
 

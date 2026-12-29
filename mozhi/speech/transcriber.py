@@ -29,6 +29,7 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 from ..platform.paths import models_dir
+from .models import MODEL_CATALOG, is_parakeet, snapshot_dir
 
 
 @dataclass
@@ -103,19 +104,19 @@ def is_likely_hallucination(
     return False
 
 
+# "energy. . . . . ." or "brothels. // // //": Whisper filling silence.
+_TRAILING_JUNK_RE = re.compile(r"(?P<end>[.!?\u2026]?)(?:\s*(?:\.|/{1,2}|-|\u2026|\*|\u266a)){0,2}(?:\s+(?:\.|/{1,2}|-|\u2026|\*|\u266a)){2,}\s*$")
+
+
+def strip_trailing_junk(text: str) -> str:
+    """Remove runs of lone punctuation Whisper emits over trailing silence."""
+    return _TRAILING_JUNK_RE.sub(lambda m: m.group("end"), text).rstrip()
+
+
 def _highpass_80hz(samples: np.ndarray, sr: int = 16000) -> np.ndarray:
-    """Gentle 1-pole high-pass filter (~80 Hz) to cut fan hum and desk rumble."""
+    """Moving-average high-pass (~80 Hz) to cut fan hum and desk rumble."""
     if samples.size < 32:
         return samples
-    # rc = 1 / (2*pi*fc), alpha = rc / (rc + dt)
-    alpha = 0.9695  # ~80 Hz at 16 kHz
-    out = np.empty_like(samples)
-    out[0] = samples[0]
-    prev_x = float(samples[0])
-    prev_y = float(out[0])
-    # Vectorized approximation using scipy-free recurrence in small Python? No,
-    # for long clips a pure Python loop is slow! Use fast FFT/MA DC-and-low cut
-    # or simple subtracting of a moving average (~20 ms window = ~80 Hz high-pass).
     win = max(16, int(sr / 80))
     if samples.size <= win:
         return samples - float(np.mean(samples))
@@ -197,11 +198,16 @@ def resolve_device_and_compute(preference: str = "auto") -> tuple[str, str]:
 
 
 def _default_cpu_threads() -> int:
+    """Physical cores: hyper-threads fight over the same maths units."""
     try:
-        n = os.cpu_count() or 4
-        return max(2, min(n, 8))
+        import psutil
+
+        n = psutil.cpu_count(logical=False) or 0
     except Exception:
-        return 4
+        n = 0
+    if not n:
+        n = (os.cpu_count() or 4) // 2
+    return max(2, min(n, 8))
 
 
 def _clean_vocab_terms(vocab_text: str | None) -> list[str]:
@@ -225,19 +231,7 @@ def _clean_vocab_terms(vocab_text: str | None) -> list[str]:
 
 class FasterWhisperTranscriber:
     DEFAULT_MODEL = "base.en"
-    MODELS = {
-        "tiny.en": "tiny.en",
-        "base.en": "base.en",
-        "small.en": "small.en",
-        "distil-small.en": "distil-small.en",
-        "medium.en": "medium.en",
-        "distil-medium.en": "distil-medium.en",
-        "tiny": "tiny",
-        "base": "base",
-        "small": "small",
-        "medium": "medium",
-        "large-v3-turbo": "large-v3-turbo",
-    }
+    MODELS = {model_id: model_id for model_id in MODEL_CATALOG}
 
     def __init__(
         self,
@@ -264,13 +258,25 @@ class FasterWhisperTranscriber:
         self.beam_size = max(1, min(int(beam_size), 10))
         self.normalize_audio = normalize_audio
         self.hallucination_guard = hallucination_guard
-        self._model: Optional[WhisperModel] = None
+        self._model: Optional[object] = None  # WhisperModel or ParakeetModel
         self._warmed = False
         # Startup warm-up runs on a background thread while the user may press
         # the hotkey; never load two models concurrently.
         self._load_lock = threading.RLock()
 
+    @property
+    def uses_parakeet(self) -> bool:
+        return is_parakeet(self.model_name)
+
+    def is_ready(self) -> bool:
+        """False while the selected model still has to be downloaded."""
+        if self._model is not None or self.model_name not in MODEL_CATALOG:
+            return True
+        return snapshot_dir(self.model_name) is not None
+
     def active_backend_label(self) -> str:
+        if self.uses_parakeet:
+            return f"CPU int8 · {self.cpu_threads}T"
         if self.device == "cuda":
             return f"CUDA {self.compute_type}"
         return f"CPU {self.compute_type} · {self.cpu_threads}T"
@@ -284,7 +290,14 @@ class FasterWhisperTranscriber:
         if changed:
             self.unload()
 
-    def _build_model(self, device: str, compute_type: str) -> WhisperModel:
+    def _build_model(self, device: str, compute_type: str):
+        if self.uses_parakeet:
+            from .parakeet import ParakeetModel
+
+            folder = snapshot_dir(self.model_name)
+            if folder is None:
+                raise FileNotFoundError(f"{self.model_name} is not downloaded")
+            return ParakeetModel(folder, num_threads=self.cpu_threads)
         kwargs: dict = {
             "device": device,
             "compute_type": compute_type,
@@ -294,11 +307,11 @@ class FasterWhisperTranscriber:
             kwargs["cpu_threads"] = self.cpu_threads
         return WhisperModel(self.model_name, **kwargs)
 
-    def _ensure_loaded(self) -> WhisperModel:
+    def _ensure_loaded(self):
         with self._load_lock:
             if self._model is None:
                 print(
-                    f"[mozhi] Loading Whisper '{self.model_name}' "
+                    f"[mozhi] Loading speech model '{self.model_name}' "
                     f"({self.device}/{self.compute_type}) ..."
                 )
                 try:
@@ -311,17 +324,35 @@ class FasterWhisperTranscriber:
                         self._model = self._build_model("cpu", "int8")
                     else:
                         raise
-                print("[mozhi] Whisper model loaded.")
+                print("[mozhi] Speech model loaded.")
             return self._model
 
     def warmup(self) -> None:
-        """Load model if not already (first-use cost is paid here, not on release)."""
-        self._ensure_loaded()
-        self._warmed = True
+        """Load the model and run it once, so the first dictation is not the slow one."""
+        with self._load_lock:
+            model = self._ensure_loaded()
+            if self._warmed:
+                return
+            # Marked first: a warm-up hiccup must never block dictation.
+            self._warmed = True
+            silence = np.zeros(16000, dtype=np.float32)
+            try:
+                from faster_whisper.vad import get_vad_model
+
+                get_vad_model()(np.zeros(512, dtype=np.float32))
+                if self.uses_parakeet:
+                    model.transcribe(silence)
+                else:
+                    list(model.transcribe(
+                        silence, language="en", beam_size=1, vad_filter=False,
+                        max_new_tokens=1, without_timestamps=True,
+                    )[0])
+            except Exception as exc:  # noqa: BLE001
+                print(f"[mozhi] Warm-up skipped: {type(exc).__name__}")
 
     def _effective_language(self, requested: str | None) -> str | None:
         lang = (requested or self.language or "").strip().lower() or None
-        if self.model_name.endswith(".en"):
+        if self.model_name.endswith(".en") or self.uses_parakeet:
             return "en"
         return lang
 
@@ -333,13 +364,14 @@ class FasterWhisperTranscriber:
         initial_prompt: str | None = None,
     ) -> tuple[str, dict]:
         model = self._ensure_loaded()
+        if self.uses_parakeet:
+            return self._transcribe_parakeet(model, pcm_int16)
         lang = self._effective_language(language)
         terms = _clean_vocab_terms(initial_prompt or self.initial_prompt)
         # Passing raw "Vocabulary: ..." causes Whisper to occasionally emit the
-        # word "Vocabulary" on short clips. Pass hotwords cleanly AND a compact
-        # punctuation/term prompt only when dictionary terms exist.
+        # word "Vocabulary" on short clips, so pass the bare terms. Send them once:
+        # as hotwords AND a prompt they just cost decoding time twice.
         hotwords = ", ".join(terms) if terms else None
-        prompt = ", ".join(terms) if terms else None
 
         samples, raw_rms_db = preprocess_pcm(
             pcm_int16, normalize=self.normalize_audio, sample_rate=16000
@@ -350,13 +382,15 @@ class FasterWhisperTranscriber:
         def _run(vad_parameters: dict):
             kwargs = {
                 "language": lang,
-                "initial_prompt": prompt,
                 "vad_filter": True,
                 "vad_parameters": vad_parameters,
                 "word_timestamps": False,
                 "beam_size": self.beam_size,
                 "best_of": max(self.beam_size, 5) if self.beam_size > 1 else 1,
-                "temperature": 0.0,
+                # The extra temperature only runs when a segment fails the
+                # compression/log-prob checks below. With a single temperature
+                # those checks did nothing and loops were typed out as text.
+                "temperature": [0.0, 0.4],
                 "condition_on_previous_text": False,
                 "no_speech_threshold": 0.6,
                 "log_prob_threshold": -1.0,
@@ -368,7 +402,9 @@ class FasterWhisperTranscriber:
                 segs, inf = model.transcribe(samples, **kwargs)
             except TypeError:
                 # Compatibility with older faster-whisper builds without hotwords
-                kwargs.pop("hotwords", None)
+                terms_prompt = kwargs.pop("hotwords", None)
+                if terms_prompt:
+                    kwargs["initial_prompt"] = terms_prompt
                 segs, inf = model.transcribe(samples, **kwargs)
             return list(segs), inf
 
@@ -428,6 +464,8 @@ class FasterWhisperTranscriber:
         else:
             kept_segments = segments
 
+        text = strip_trailing_junk(text)
+
         t1 = time.perf_counter()
         elapsed_ms = int((t1 - t0) * 1000)
         avg_lp = (
@@ -463,6 +501,48 @@ class FasterWhisperTranscriber:
         }
         return text, meta
 
+    def _transcribe_parakeet(self, model, pcm_int16: bytes) -> tuple[str, dict]:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        t0 = time.perf_counter()
+        samples, raw_rms_db = preprocess_pcm(pcm_int16, normalize=self.normalize_audio)
+        spans: list[dict] = []
+        # Same two-step gate as Whisper: normal VAD, then a sensitive retry for
+        # quiet speech. Pure silence never reaches the model.
+        for threshold in (0.45, 0.25) if raw_rms_db > -50.0 else (0.45,):
+            spans = get_speech_timestamps(samples, VadOptions(
+                threshold=threshold, min_speech_duration_ms=80,
+                min_silence_duration_ms=700, speech_pad_ms=250, max_speech_duration_s=28,
+            )) if samples.size else []
+            if spans:
+                break
+        # Merge neighbouring spans up to ~28 s so each pass keeps full context.
+        groups: list[list[int]] = []
+        for span in spans:
+            if groups and span["end"] - groups[-1][0] <= 28 * 16000:
+                groups[-1][1] = span["end"]
+            else:
+                groups.append([span["start"], span["end"]])
+        segments = []
+        for start, end in groups:
+            piece = model.transcribe(samples[start:end])
+            if piece:
+                segments.append({
+                    "text": piece, "start": round(start / 16000, 2),
+                    "end": round(end / 16000, 2), "no_speech_prob": 0.0,
+                })
+        text = " ".join(seg["text"] for seg in segments)
+        elapsed = int((time.perf_counter() - t0) * 1000)
+        return text, {
+            "language": "en", "language_probability": 1.0,
+            "duration_ms": elapsed, "engine_ms": elapsed,
+            "audio_s": round(samples.size / 16000.0, 2),
+            "rms_db": round(raw_rms_db, 1),
+            "device": "cpu", "compute_type": "int8", "beam_size": 1,
+            "avg_logprob": 0.0, "filtered_hallucination": False,
+            "segments": segments,
+        }
+
     def unload(self) -> None:
         with self._load_lock:
             self._model = None
@@ -478,6 +558,7 @@ __all__ = [
     "TranscribeResult",
     "preprocess_pcm",
     "is_likely_hallucination",
+    "strip_trailing_junk",
     "cuda_usable",
     "resolve_device_and_compute",
 ]

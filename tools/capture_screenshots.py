@@ -13,6 +13,7 @@ Run from the repository root:
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
@@ -221,6 +222,16 @@ def main() -> None:
         )
         hub._on_status("idle")
         _save(hub, OUT_DIR / "hub-studio-dark.png")
+
+        # 1b. The same page mid-sentence: live waveform and words arriving.
+        hub._on_status("recording")
+        for i in range(400):
+            loud = abs(math.sin(i / 23.0)) * (0.35 + 0.65 * abs(math.sin(i / 3.1)))
+            hub._orb.set_state("recording", level=0.045 * loud * loud, phase=i)
+        hub._on_partial("Quick note to the team. The staging build is ready for review,")
+        hub._meter_timer.stop()
+        _save(hub, OUT_DIR / "hub-listening.png")
+        hub._on_status("idle")
         hub.deleteLater()
 
         # 2. Studio — warm light theme
@@ -238,8 +249,8 @@ def main() -> None:
         # 3. History
         hub = _make_hub(app, conn, "obsidian", "ember")
         hub._switch_page(HubWindow.PAGE_HISTORY)
-        if hub._history_table.rowCount():
-            hub._history_table.selectRow(0)
+        if hub._history_list.count():
+            hub._history_list.setCurrentRow(0)
         _save(hub, OUT_DIR / "hub-history.png")
         hub.deleteLater()
 
@@ -276,7 +287,7 @@ def main() -> None:
             ],
             default_device_index=0,
         )
-        wizard.resize(580, 470)
+        wizard._show_page(1)
         _save(wizard, OUT_DIR / "onboarding.png")
         wizard.deleteLater()
 

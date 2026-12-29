@@ -1,8 +1,8 @@
-"""Tiny morphing Dynamic-Island Flow Bar.
+"""Floating Flow Bar: the only part of MOZHI most people see while dictating.
 
-When idle, stays an ultra-minimal micro-bar (48x9), tiny dot (22x22), or hidden
-altogether. The moment you press Win+Shift and speak, it smoothly pops open into
-a sleek compact pill displaying a live reactive waveform and "Listening".
+At rest it is a sliver, a dot, or hidden. While you hold the shortcut it opens
+into a pill showing your actual voice level over the last second and how long
+you have been speaking.
 """
 
 from __future__ import annotations
@@ -11,25 +11,26 @@ import math
 import time
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QTimer, QRectF, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QColor, QPainter, QBrush, QFont, QPen, QGuiApplication
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QColor, QPainter, QFont, QPen, QGuiApplication
 from PySide6.QtWidgets import QWidget
 
 from ..editing.style import get_style
-from .theme import resolve_theme, FONT_FAMILY, DEFAULT_THEME_ID, DEFAULT_ACCENT_ID
+from .theme import ActiveTheme, resolve_theme, ui_font, DEFAULT_THEME_ID, DEFAULT_ACCENT_ID
 
 
-# Size presets: (active_h, listen_w, work_w, done_w, font_pt)
+# Size presets: (active_h, listen_w, work_w, done_w, font_px)
 SIZE_PRESETS: dict[str, tuple[int, int, int, int, int]] = {
-    "tiny": (28, 114, 112, 94, 9),
-    "small": (32, 128, 124, 106, 10),
-    "medium": (36, 146, 140, 118, 10),
+    "tiny": (28, 124, 124, 100, 12),
+    "small": (34, 148, 138, 112, 13),
+    "medium": (40, 168, 152, 126, 14),
 }
 _SIZE_PRESETS = SIZE_PRESETS  # backwards-compatible alias
+BAR_COUNT = 12
 WORK_LABELS = {
     "processing": "Transcribing…",
     "transcribing": "Transcribing…",
-    "editing": "Cleaning up…",
+    "editing": "Tidying up…",
     "inserting": "Inserting…",
 }
 
@@ -48,14 +49,95 @@ def dimensions_for(
             return (20.0, 20.0)
         return (46.0, 8.0)
     if state in ("recording", "arming"):
-        extra = 30.0 if show_tag else 0.0
+        extra = 24.0 if show_tag else 0.0
         return (float(lw) + extra, float(ah))
     if state in WORK_LABELS:
         return (float(ww), float(ah))
     if state == "done":
         return (float(dw), float(max(26, ah - 2)))
     # no_speech / error
-    return (float(dw + 14), float(max(26, ah - 2)))
+    return (float(dw + 18), float(max(26, ah - 2)))
+
+
+def paint_flow_bar(
+    p: QPainter,
+    rect: QRectF,
+    theme: ActiveTheme,
+    state: str,
+    *,
+    size_mode: str = "small",
+    idle_mode: str = "pill",
+    bars: list[float] | None = None,
+    phase: float = 0.0,
+    seconds: int = 0,
+    tag_style: str | None = None,
+) -> None:
+    """Paint the pill into `rect`. Shared by the real bar and its preview."""
+    accent = QColor(theme.accent.hex)
+    x0, y0, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    radius = h / 2.0
+    # Always dark, whatever the theme: it floats over other people's windows.
+    p.setBrush(QColor(20, 23, 36, 215 if state == "idle" else 248))
+    p.setPen(QPen(QColor(255, 255, 255, 46), 1.0))
+    p.drawRoundedRect(rect, radius, radius)
+
+    if state == "idle":
+        d = 6.0 if idle_mode == "dot" else 3.6
+        if w >= 18:
+            p.setPen(Qt.NoPen)
+            p.setBrush(accent)
+            p.drawEllipse(QRectF(x0 + (w - d) / 2.0, y0 + (h - d) / 2.0, d, d))
+        return
+    if w < 80:  # still opening
+        return
+
+    px = SIZE_PRESETS.get(size_mode, SIZE_PRESETS["small"])[4]
+    ink, soft = QColor("#f4f5fa"), QColor("#b6bbd2")
+    ix, right = x0 + 15.0, x0 + w - 15.0
+
+    def text(value: str, color: QColor, align=Qt.AlignLeft, weight=QFont.Medium) -> None:
+        p.setFont(ui_font(px, weight))
+        p.setPen(color)
+        p.drawText(QRectF(ix, y0, max(10.0, right - ix), h), Qt.AlignVCenter | align, value)
+
+    if state in ("recording", "arming"):
+        if tag_style:
+            right -= 22.0
+        max_h = h * 0.58
+        p.setPen(Qt.NoPen)
+        p.setBrush(accent)
+        x = ix
+        for level in (bars or [0.0] * BAR_COUNT):
+            bh = max(3.0, min(1.0, level) * max_h)
+            p.drawRoundedRect(QRectF(x, y0 + (h - bh) / 2.0, 3.0, bh), 1.5, 1.5)
+            x += 5.6
+        text(f"{seconds // 60}:{seconds % 60:02d}", ink, Qt.AlignRight, QFont.DemiBold)
+        if tag_style:
+            p.setPen(soft)
+            p.drawText(QRectF(right + 6, y0, 18, h), Qt.AlignCenter, get_style(tag_style).short_label[:1])
+    elif state in WORK_LABELS:
+        p.setPen(Qt.NoPen)
+        for i in range(3):
+            c = QColor(accent)
+            c.setAlpha(int(90 + 160 * (0.5 + 0.5 * math.sin(phase * 2.0 - i * 1.1))))
+            p.setBrush(c)
+            p.drawEllipse(QRectF(ix, y0 + (h - 5.0) / 2.0, 5.0, 5.0))
+            ix += 8.0
+        ix += 4.0
+        text(WORK_LABELS[state], soft)
+    elif state == "done":
+        cy = y0 + h / 2.0
+        p.setPen(QPen(QColor("#5fd39a"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(ix, cy), QPointF(ix + 3.8, cy + 3.8), QPointF(ix + 10.5, cy - 3.8)])
+        ix += 18.0
+        text("Inserted", ink)
+    else:
+        failed = state == "error"
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ff7a8f") if failed else soft)
+        p.drawEllipse(QRectF(ix, y0 + (h - 6.0) / 2.0, 6.0, 6.0))
+        ix += 13.0
+        text("Not inserted" if failed else "No speech", ink)
 
 
 class FlowBar(QWidget):
@@ -93,7 +175,7 @@ class FlowBar(QWidget):
         self._target_w = 48.0
         self._target_h = 9.0
         self._phase = 0.0
-        self._bars: list[float] = [0.22] * 5
+        self._bars: list[float] = [0.0] * BAR_COUNT
         self._rec_started_at = 0.0
 
         # Anchor window geometry generous enough for largest animated size so
@@ -221,14 +303,14 @@ class FlowBar(QWidget):
             self._morph_to(*self._dimensions_for(state), instant=instant)
         elif state in ("done", "no_speech", "error"):
             self._anim_timer.stop()
-            self._bars = [0.22] * 5
+            self._bars = [0.0] * BAR_COUNT
             self.setWindowOpacity(0.96)
             self.show()
             self._morph_to(*self._dimensions_for(state), instant=instant)
             self._flash_timer.start(1150)
         else:
             self._anim_timer.stop()
-            self._bars = [0.22] * 5
+            self._bars = [0.0] * BAR_COUNT
             if self._idle_mode == "hidden":
                 self._morph_to(12.0, 4.0, instant=instant)
                 if instant:
@@ -260,170 +342,23 @@ class FlowBar(QWidget):
                     raw = float(self._level_provider() or 0.0)
                 except Exception:
                     raw = 0.0
-            boosted = min(1.0, math.sqrt(max(raw, 0.0) * 16.0))
-            for i in range(len(self._bars)):
-                # Center bars slightly taller for balanced Dynamic-Island waveform
-                shape = 1.0 - abs(i - 2) * 0.18
-                wave = 0.55 + 0.45 * math.sin(self._phase * 1.45 + i * 0.95)
-                target = max(0.20, min(1.0, boosted * wave * shape + 0.12))
-                self._bars[i] = self._bars[i] * 0.45 + target * 0.55
-        else:
-            for i in range(len(self._bars)):
-                self._bars[i] = 0.25 + 0.55 * (0.5 + 0.5 * math.sin(self._phase * 1.6 - i * 0.7))
+            # Real levels, newest on the right, so a dead microphone looks dead.
+            level = min(1.0, math.sqrt(max(raw, 0.0) * 12.0))
+            self._bars = [*self._bars[1:], level]
         self.update()
 
     # ------------------------------------------------------------------ paint
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-
-        t = self._theme.palette
-        accent = QColor(self._theme.accent.hex)
         w, h = self._cur_w, self._cur_h
-        x0 = (self.width() - w) / 2.0
-        y0 = (self.height() - h) / 2.0
-        rect = QRectF(x0, y0, w, h)
-        radius = h / 2.0
-
-        # Subtle outer glow when actively listening
-        if self._state == "recording":
-            glow = QColor(accent)
-            glow.setAlpha(55)
-            p.setPen(Qt.NoPen)
-            p.setBrush(glow)
-            p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), radius + 3, radius + 3)
-
-        # Matte frosted capsule fill
-        if self._state == "idle":
-            if t.is_dark:
-                fill = QColor(24, 24, 28, 210)
-                border = QColor(255, 255, 255, 58)
-            else:
-                fill = QColor(32, 30, 28, 195)
-                border = QColor(255, 255, 255, 45)
-        else:
-            fill = QColor(12, 12, 15, 246) if t.is_dark else QColor(22, 21, 19, 245)
-            if self._state == "recording":
-                border = QColor(accent)
-                border.setAlpha(210)
-            elif self._state == "done":
-                border = QColor(t.success)
-                border.setAlpha(210)
-            elif self._state == "error":
-                border = QColor(t.danger)
-                border.setAlpha(210)
-            else:
-                border = QColor(255, 255, 255, 42)
-
-        p.setBrush(QBrush(fill))
-        p.setPen(QPen(border, 1.15))
-        p.drawRoundedRect(rect, radius, radius)
-
-        # IDLE MICRO-BAR or TINY DOT — clean, silent, whisper-small
-        if self._state == "idle":
-            if self._idle_mode == "dot":
-                dot = QColor(accent)
-                dot.setAlpha(210)
-                p.setPen(Qt.NoPen)
-                p.setBrush(dot)
-                p.drawEllipse(QRectF(x0 + (w - 6) / 2.0, y0 + (h - 6) / 2.0, 6, 6))
-            elif w >= 24:
-                # Minimal centered indicator dot inside the tiny idle pill
-                dot = QColor(accent)
-                dot.setAlpha(185)
-                p.setPen(Qt.NoPen)
-                p.setBrush(dot)
-                p.drawEllipse(QRectF(x0 + (w - 3.6) / 2.0, y0 + (h - 3.6) / 2.0, 3.6, 3.6))
-            p.end()
-            return
-
-        # Only draw inner label once expanded wide enough (smooth morph!)
-        if w < 72:
-            p.end()
-            return
-
-        _ah, _lw, _ww, _dw, font_pt = _SIZE_PRESETS.get(self._size_mode, _SIZE_PRESETS["small"])
-        ink_col = QColor("#f6f5f2")
-        muted_col = QColor("#a1a1aa")
-
-        ix = x0 + 13.0
-        if self._state in ("recording", "arming"):
-            # Reactive 5-bar waveform
-            bar_w = 2.6
-            gap = 2.4
-            max_bh = max(8.0, h * 0.56)
-            p.setPen(Qt.NoPen)
-            p.setBrush(accent)
-            for lvl in self._bars:
-                bh = max(3.5, lvl * max_bh)
-                p.drawRoundedRect(QRectF(ix, y0 + (h - bh) / 2.0, bar_w, bh), 1.3, 1.3)
-                ix += bar_w + gap
-            ix += 6.0
-
-            label = "Listening" if self._state == "recording" else "Starting…"
-            font = QFont(FONT_FAMILY, font_pt)
-            font.setWeight(QFont.DemiBold)
-            p.setFont(font)
-            p.setPen(ink_col)
-            avail = (x0 + w - 12.0) - ix - (28.0 if self._show_style_tag else 0.0)
-            p.drawText(QRectF(ix, y0, max(20.0, avail), h), Qt.AlignVCenter | Qt.AlignLeft, label)
-
-            if self._show_style_tag:
-                tag = get_style(self._style_id).short_label[:1]
-                p.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 140), 1.0))
-                p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), 38))
-                tb = QRectF(x0 + w - 26.0, y0 + (h - 17.0) / 2.0, 17.0, 17.0)
-                p.drawRoundedRect(tb, 5.0, 5.0)
-                tf = QFont(FONT_FAMILY, 8, QFont.Bold)
-                p.setFont(tf)
-                p.setPen(accent)
-                p.drawText(tb, Qt.AlignCenter, tag)
-
-        elif self._state in ("processing", "transcribing", "editing", "inserting"):
-            # Subtle 3-dot pulse
-            p.setPen(Qt.NoPen)
-            for i in range(3):
-                alpha = int(110 + 135 * (0.5 + 0.5 * math.sin(self._phase * 2.0 - i * 1.1)))
-                c = QColor(accent)
-                c.setAlpha(alpha)
-                p.setBrush(c)
-                p.drawEllipse(QRectF(ix, y0 + (h - 5.0) / 2.0, 5.0, 5.0))
-                ix += 8.0
-            ix += 5.0
-            label = WORK_LABELS.get(self._state, "Thinking…")
-            font = QFont(FONT_FAMILY, font_pt)
-            font.setWeight(QFont.Medium)
-            p.setFont(font)
-            p.setPen(muted_col)
-            p.drawText(QRectF(ix, y0, x0 + w - ix - 10.0, h), Qt.AlignVCenter | Qt.AlignLeft, label)
-
-        elif self._state == "done":
-            # Crisp checkmark
-            pen = QPen(QColor(t.success), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            p.setPen(pen)
-            cy = y0 + h / 2.0
-            p.drawLine(ix, cy, ix + 3.5, cy + 3.5)
-            p.drawLine(ix + 3.5, cy + 3.5, ix + 9.5, cy - 3.5)
-            ix += 15.0
-            font = QFont(FONT_FAMILY, font_pt)
-            font.setWeight(QFont.DemiBold)
-            p.setFont(font)
-            p.setPen(ink_col)
-            p.drawText(QRectF(ix, y0, x0 + w - ix - 10.0, h), Qt.AlignVCenter | Qt.AlignLeft, "Inserted")
-
-        else:
-            col = QColor(t.danger) if self._state == "error" else muted_col
-            p.setPen(Qt.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QRectF(ix, y0 + (h - 6.0) / 2.0, 6.0, 6.0))
-            ix += 12.0
-            label = "No speech" if self._state == "no_speech" else "Error"
-            font = QFont(FONT_FAMILY, font_pt)
-            font.setWeight(QFont.Medium)
-            p.setFont(font)
-            p.setPen(ink_col)
-            p.drawText(QRectF(ix, y0, x0 + w - ix - 10.0, h), Qt.AlignVCenter | Qt.AlignLeft, label)
-
+        rect = QRectF((self.width() - w) / 2.0, (self.height() - h) / 2.0, w, h)
+        seconds = int(time.monotonic() - self._rec_started_at) if self._state == "recording" else 0
+        paint_flow_bar(
+            p, rect, self._theme, self._state, size_mode=self._size_mode,
+            idle_mode=self._idle_mode, bars=self._bars, phase=self._phase, seconds=seconds,
+            tag_style=self._style_id if self._show_style_tag else None,
+        )
         p.end()
 
     # ------------------------------------------------------------------ positioning
@@ -462,4 +397,4 @@ class FlowBar(QWidget):
         self.move(x, y)
 
 
-__all__ = ["FlowBar", "SIZE_PRESETS", "WORK_LABELS", "dimensions_for"]
+__all__ = ["FlowBar", "paint_flow_bar", "SIZE_PRESETS", "WORK_LABELS", "dimensions_for"]

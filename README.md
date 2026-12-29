@@ -31,7 +31,7 @@ the text, and the result is pasted into whatever app you were already using.
 - **Free and open source.** MIT licensed, clean-room code, auditable end to end.
 
 <p align="center">
-  <img src="docs/screenshots/hub-studio-dark.png" alt="MOZHI Hub on the Dictate page, dark Obsidian theme with Ember accent" width="92%">
+  <img src="docs/screenshots/hub-studio-dark.png" alt="MOZHI Hub on the Dictate page, Ink theme" width="92%">
 </p>
 
 ## Why MOZHI
@@ -40,11 +40,11 @@ the text, and the result is pasted into whatever app you were already using.
 |---|---|
 | **Hold, speak, release** | Push-to-talk with four shortcut presets, or hands-free toggle. A tap shorter than 250 ms is ignored; hands-free auto-stops at 5 minutes. |
 | **Clean, predictable text** | Five writing styles — Natural, Formal, Concise, Email, Casual — plus spoken punctuation, filler cleanup, self-correction handling, custom vocabulary, and automatic replacements. |
-| **Local speech recognition** | Faster-Whisper (CTranslate2) with Silero VAD, beam search, hotwords, quiet-speech retry, audio normalization, and a hallucination guard. |
+| **Local speech recognition** | Whisper or NVIDIA Parakeet, on your own processor. Finished phrases are transcribed while you are still talking, so long dictations are nearly ready when you let go. |
 | **Privacy-shaped storage** | Searchable local history with `store`, `24h`, or `never` retention. `never` writes no transcripts to SQLite and purges existing rows; deleted pages are scrubbed from the WAL. |
 | **Careful insertion** | Plain-text clipboard save/restore, Unicode typing fallback, rich clipboards left untouched, and guards for native password fields, elevated windows, MOZHI's own windows, and lost focus. |
 | **Cancel with confidence** | Press `Esc` or lock your desktop while recording or transcribing, and MOZHI discards the result before insertion. |
-| **A UI that feels good** | Sidebar Hub, animated Flow Bar with live waveform, four hand-tuned palettes, six accents, light/dark/system appearance, tray controls, onboarding, and a first-class About page. |
+| **A UI that feels good** | Your voice draws the page's own line as you speak and the words appear beneath it. Four themes, light/dark matched to Windows, six accents, and a small Flow Bar over your other apps. |
 | **Windows-native packaging** | PyInstaller portable bundle, per-user Inno Setup installer, SHA-256 checksums, and bundled third-party license texts. |
 
 ## Screenshots
@@ -54,10 +54,12 @@ the text, and the result is pasted into whatever app you were already using.
 | Dark studio | Warm light |
 |---|---|
 | ![MOZHI Hub dark theme](docs/screenshots/hub-studio-dark.png) | ![MOZHI Hub light theme](docs/screenshots/hub-studio-light.png) |
-| **History** | **Customize** |
+| **Listening** | |
+| ![Live waveform and words arriving](docs/screenshots/hub-listening.png) | |
+| **History** | **Appearance** |
 | ![History page with synthetic dictations](docs/screenshots/hub-history.png) | ![Theme and accent customization](docs/screenshots/hub-customize.png) |
 | **Models** | **Settings** |
-| ![Local Whisper model manager](docs/screenshots/hub-models.png) | ![Microphone, language, and privacy controls](docs/screenshots/hub-settings.png) |
+| ![Local speech model manager](docs/screenshots/hub-models.png) | ![Microphone, language, and privacy controls](docs/screenshots/hub-settings.png) |
 | **About** | **Onboarding** |
 | ![About page with brand mark and privacy story](docs/screenshots/hub-about.png) | ![First-run onboarding wizard](docs/screenshots/onboarding.png) |
 
@@ -84,8 +86,8 @@ python -m pip install git+https://github.com/shri6426/mozhi.git
 python -m mozhi
 ```
 
-The first launch walks through microphone setup and downloads the Whisper `base.en` model
-(~142 MB) into `%LOCALAPPDATA%\MOZHI\models`. You can download or switch models later from the
+The first launch walks through microphone setup and downloads the speech model you
+pick (Whisper `base.en`, ~142 MB, by default) into `%LOCALAPPDATA%\MOZHI\models`. You can download or switch models later from the
 **Models** page. After the one-time model download, dictation runs fully offline.
 
 ### Option C — Build the unsigned Windows bundle and installer
@@ -127,7 +129,7 @@ The installer is per-user (`%LOCALAPPDATA%\Programs\MOZHI`), needs no admin righ
 | Toggle from UI | Voice Orb or tray | Starts/stops the same hands-free mode. |
 | Show MOZHI | Launch it again | A second launch focuses the existing Hub or onboarding window. |
 
-Shortcut presets in **Customize**: `Win + Shift` (default), `Ctrl + Win`, `Ctrl + Alt`,
+Shortcut presets in **Settings**: `Win + Shift` (default), `Ctrl + Win`, `Ctrl + Alt`,
 `Alt + Shift`. Each preset's hands-free chord adds `Space`. Changing shortcuts mid-dictation is
 deferred until the active session finishes so the key-up is never dropped.
 
@@ -139,7 +141,7 @@ and its own windows. Web/Electron password boxes are not reliably detectable —
 into password fields in browsers.
 
 **No text appearing?** Open **Settings → Microphone**, pick another input device, and press
-**Test mic**. The level should read *good* while you speak. Laptop mic arrays can take about half a
+**Test**. It should say *Sounds good* while you speak. Laptop mic arrays can take about half a
 second to wake up, so pause briefly after pressing the shortcut. More help in the
 [FAQ](docs/FAQ.md).
 
@@ -159,12 +161,13 @@ model anywhere in MOZHI.
 
 ## Models
 
-All models run locally with Faster-Whisper on CPU (`int8`) by default; device preference can be
+All models run locally on CPU (`int8`) by default. For Whisper models the device preference can be
 set to `auto`, `cpu`, or `cuda`. Models are downloaded from Hugging Face only when you choose or
 first use them.
 
 | Model | Size | Language | Speed | Accuracy | Best for |
 |---|---|---|---|---|---|
+| `parakeet-tdt-0.6b-v2` | ~661 MB | English | Very fast | Best | Most accurate English, ~1 GB memory; ignores the vocabulary list |
 | `tiny.en` | ~75 MB | English | Fastest | Basic | Very old CPUs |
 | `base.en` | ~142 MB | English | Very fast | Good | Lightweight default |
 | `small.en` | ~464 MB | English | Fast | High | Recommended upgrade for accents and technical words |
@@ -177,7 +180,7 @@ first use them.
 | `medium` | ~1.5 GB | Multilingual | Moderate | Very high | Strong multilingual accuracy |
 | `large-v3-turbo` | ~1.6 GB | Multilingual | Moderate | Best | GPU ideal |
 
-Model downloads can be removed at any time from **Models → Delete** or by deleting
+Model downloads can be removed at any time by deleting
 `%LOCALAPPDATA%\MOZHI\models`.
 
 ## Privacy at a glance
@@ -192,7 +195,7 @@ MOZHI is designed so your voice and text never leave your machine.
   - `logs\mozhi.log` — privacy-safe diagnostics (state changes, timings, input levels; never transcript text, clipboard contents, or window titles)
 - **Retention is enforced for real.** `store` keeps history locally, `24h` deletes older rows, and `never` never writes transcripts to SQLite while purging rows left from an older setting. Deletions use SQLite `secure_delete`, and WAL pages are checkpointed and truncated.
 - **Clipboard safety.** Only empty or plain-text clipboards are saved and restored; rich clipboards (images, files, HTML, RTF) are left untouched and MOZHI types the text instead. Restore is skipped if another app changes the clipboard during the paste. Temporary paste clips and automatic no-target copies are always marked private, excluding them from Windows clipboard history and cloud sync where supported.
-- **Network use is limited to one-time Whisper model downloads from Hugging Face**, triggered by your action. The Silero VAD ONNX asset ships inside the `faster-whisper` dependency and is bundled in the frozen build; MOZHI does not download it separately.
+- **Network use is limited to one-time speech model downloads from Hugging Face**, triggered by your action. The Silero VAD ONNX asset ships inside the `faster-whisper` dependency and is bundled in the frozen build; MOZHI does not download it separately.
 - **Desktop lock protection.** Locking Windows or ending the session cancels an in-flight dictation so text is never pasted into whatever gains focus afterwards.
 
 Read the full [Privacy Guide](docs/PRIVACY.md) and [Security Policy](SECURITY.md).
@@ -260,7 +263,7 @@ mozhi/
 ├─ mozhi/
 │  ├─ app.py          composition root, model manager, lifecycle
 │  ├─ audio/          microphone capture, resampling, devices, chime
-│  ├─ speech/         Faster-Whisper wrapper and model catalogue
+│  ├─ speech/         Whisper and Parakeet engines, live transcription, model catalogue
 │  ├─ editing/        cleanup rules, writing styles, deterministic formatter
 │  ├─ core/           orchestrator state machine, event bus, state, errors
 │  ├─ hotkeys/        low-level keyboard hook and shortcut presets
