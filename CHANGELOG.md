@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Fixed
 
 - **Model downloads from the app always reported failure.** Files were saved outside the folder

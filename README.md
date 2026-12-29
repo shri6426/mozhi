@@ -11,10 +11,11 @@
 
 <p align="center">
   <a href="https://github.com/shri6426/mozhi/actions/workflows/ci.yml"><img src="https://github.com/shri6426/mozhi/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/shri6426/mozhi/releases/latest"><img src="https://img.shields.io/github/v/release/shri6426/mozhi?color=ff5a2a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4.svg" alt="Platform: Windows 10 and 11">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB.svg" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/version-0.2.0-ff5a2a.svg" alt="Version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.3.0-ff5a2a.svg" alt="Version 0.3.0">
   <img src="https://img.shields.io/badge/telemetry-none-success.svg" alt="No telemetry">
   <img src="https://img.shields.io/badge/LLM-none-6f42c1.svg" alt="No LLM">
 </p>
@@ -65,7 +66,27 @@ the text, and the result is pasted into whatever app you were already using.
 
 ## Install
 
-### Option A — Run from source (recommended today)
+### Option A — Download for Windows (easiest, no Python needed)
+
+Download the latest release from **[GitHub Releases](https://github.com/shri6426/mozhi/releases/latest)**:
+
+- **`MOZHI-0.3.0-windows-x64-setup.exe`** — per-user installer (no admin rights required). Installs to `%LOCALAPPDATA%\Programs\MOZHI` and preserves `%LOCALAPPDATA%\MOZHI` data and models on uninstall.
+- **`MOZHI-0.3.0-windows-x64-portable.zip`** — unzip anywhere and run `MOZHI.exe`.
+- **`SHA256SUMS.txt`** — verify checksums with `Get-FileHash`.
+
+> [!NOTE]
+> Windows builds are **unsigned** for now, so Windows SmartScreen may show a warning on first launch (*More info → Run anyway*) until a code-signing certificate is configured.
+
+### Option B — Install directly from GitHub with pip
+
+Requires **Windows 10/11** and **Python 3.10+**.
+
+```powershell
+python -m pip install git+https://github.com/shri6426/mozhi.git
+python -m mozhi
+```
+
+### Option C — Run from source
 
 Requires **Windows 10/11** and **Python 3.10+** (developed and tested on Python 3.14; CI runs 3.12 and 3.14).
 
@@ -79,18 +100,11 @@ python -m pip install -e ".[dev]"
 python -m mozhi
 ```
 
-### Option B — Install directly from GitHub (no checkout)
-
-```powershell
-python -m pip install git+https://github.com/shri6426/mozhi.git
-python -m mozhi
-```
-
 The first launch walks through microphone setup and downloads the speech model you
 pick (Whisper `base.en`, ~142 MB, by default) into `%LOCALAPPDATA%\MOZHI\models`. You can download or switch models later from the
 **Models** page. After the one-time model download, dictation runs fully offline.
 
-### Option C — Build the unsigned Windows bundle and installer
+### Option D — Build the Windows bundle and installer locally
 
 Requires Windows x64, 64-bit Python 3.10+, network access for build tools, and
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer step (the portable zip is still
@@ -113,9 +127,7 @@ The installer is per-user (`%LOCALAPPDATA%\Programs\MOZHI`), needs no admin righ
 `%LOCALAPPDATA%\MOZHI` data and models on uninstall.
 
 > [!NOTE]
-> No code-signed public binary release has been published yet. Builds produced locally or by the
-> release workflow are **unsigned**, so Windows SmartScreen may warn until a signing certificate is
-> configured. Pushing a `v*` tag that matches `mozhi.__version__` runs
+> Pushing a `v*` tag that matches `mozhi.__version__` runs
 > [`.github/workflows/release.yml`](.github/workflows/release.yml) to build, attest, and attach the
 > artifacts to a GitHub Release. Maintainers: see [`docs/RELEASING.md`](docs/RELEASING.md).
 
