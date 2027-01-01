@@ -86,7 +86,7 @@ jobs:
             dist/MOZHI-*-windows-x64-setup.exe
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mozhi-windows-x64
           path: |
@@ -110,7 +110,7 @@ jobs:
           persist-credentials: false
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mozhi-windows-x64
           path: dist
@@ -119,7 +119,7 @@ jobs:
         run: python3 tools/release_notes.py --version "${{ github.ref_name }}" --out dist/release-notes.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: MOZHI ${{ github.ref_name }}
           body_path: dist/release-notes.md
